@@ -78,6 +78,7 @@ struct MailMessage: Codable, Identifiable, Hashable {
     var snoozedUntil: Date?
     var inReplyToID: String?
     var junkReason: String? = nil
+    var restoredFromJunk: Bool?
 }
 
 extension MailMessage {

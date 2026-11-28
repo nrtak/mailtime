@@ -223,7 +223,8 @@ final class MailStore: ObservableObject {
         let sender = mail.senderAddress.lowercased()
         if blocked.insert(sender).inserted {
             for i in next.messages.indices where next.messages[i].accountID == mail.accountID &&
-                next.messages[i].folder == .inbox && next.messages[i].senderAddress.lowercased() == sender {
+                next.messages[i].folder == .inbox && next.messages[i].restoredFromJunk != true &&
+                next.messages[i].senderAddress.lowercased() == sender {
                 next.messages[i].folder = .junk
                 next.messages[i].junkReason = "Blocked on this iPhone."
             }
@@ -248,8 +249,11 @@ final class MailStore: ObservableObject {
     @discardableResult
     func move(_ id: String, to folder: MailFolder) -> Bool {
         guard let mail = message(id) else { return false }
+        if mail.folder == folder { return true }
         let saved = update(id) { value in
             if value.folder == .sent, value.sentRecipients == nil { value.sentRecipients = value.outboundRecipients }
+            if value.folder == .junk && folder == .inbox { value.restoredFromJunk = true }
+            if folder == .junk { value.restoredFromJunk = nil }
             value.folder = folder
             value.junkReason = folder == .junk ? "Moved to Junk by you. No spam report was sent." : nil
         }
@@ -261,16 +265,20 @@ final class MailStore: ObservableObject {
     }
 
     func toggleRead(_ mail: MailMessage) {
+        guard let current = message(mail.id), current.accountID == mail.accountID, current.unread == mail.unread else { return }
         guard update(mail.id, { $0.unread.toggle() }) else { return }
-        undoMessage = mail
+        undoMessage = current
         undoField = .unread
         notice = mail.unread ? "Marked read" : "Marked unread"
     }
 
     @discardableResult
     func snooze(_ mail: MailMessage, until date: Date?) -> Bool {
-        guard date.map({ $0 > Date() }) ?? true, message(mail.id)?.folder == .inbox, update(mail.id, { $0.snoozedUntil = date }) else { return false }
-        undoMessage = mail
+        guard date.map({ $0 > Date() }) ?? true, let current = message(mail.id),
+              current.accountID == mail.accountID, current.folder == .inbox, current.snoozedUntil == mail.snoozedUntil else { return false }
+        if current.snoozedUntil == date { return true }
+        guard update(mail.id, { $0.snoozedUntil = date }) else { return false }
+        undoMessage = current
         undoField = .snooze
         notice = date.map { "Snoozed until " + $0.formatted() } ?? "Snooze ended"
         return true
@@ -325,6 +333,7 @@ final class MailStore: ObservableObject {
         case .folder:
             next.messages[index].folder = old.folder
             next.messages[index].junkReason = old.junkReason
+            next.messages[index].restoredFromJunk = old.restoredFromJunk
         case .unread: next.messages[index].unread = old.unread
         case .snooze: next.messages[index].snoozedUntil = old.snoozedUntil
         }

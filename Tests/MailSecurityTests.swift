@@ -3,6 +3,223 @@ import Combine
 @testable import EmailClient
 
 final class MailSecurityTests: XCTestCase {
+    func testFolderWarningsSurviveIndependentRefreshesAndRestart() throws {
+        var record = MicrosoftIdentityRecord(subject: "one", address: "mail@example.com")
+        record.recordIssue("Inbox offline", in: .inbox)
+        record.recordIssue("Archive offline", in: .archive)
+        record.recordIssue("Junk offline", in: .junkemail)
+        record.checkedInbox(at: Date())
+        var reopened = try JSONDecoder().decode(MicrosoftIdentityRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertNil(reopened.issue)
+        XCTAssertEqual(reopened.folderIssues?["junkemail"], "Junk offline")
+        reopened.recordIssue(nil, in: .junkemail)
+        XCTAssertNil(reopened.folderIssues?["junkemail"])
+        XCTAssertEqual(reopened.folderIssues?["archive"], "Archive offline")
+    }
+
+    func testMixedFolderPageCannotBeAcceptedAsEmptyOrPartial() throws {
+        let page = moveFixture().letters(in: .junkemail)
+        var other = try XCTUnwrap(page.first)
+        other.parentFolderID = "archive-id"
+        XCTAssertThrowsError(try OutlookCache.validateFolder(page, expected: "archive-id"))
+        XCTAssertThrowsError(try OutlookCache.validateFolder(page + [other], expected: "junk-id"))
+        XCTAssertNoThrow(try OutlookCache.validateFolder(page, expected: "junk-id"))
+        XCTAssertNoThrow(try OutlookCache.validateFolder([], expected: "junk-id"))
+    }
+
+    func testCancellationAndStaleActionsAfterRepeatedMove() async throws {
+        var cache = moveFixture()
+        let oldPage = cache.letters(in: .junkemail)
+        try cache.enqueue("stable", from: .junkemail, to: .inbox)
+        let first = try XCTUnwrap(cache.moves?["stable"])
+        try await cache.reconcile(first, folderID: { _ in "inbox-id" }, locate: { _ in "junk-id" },
+            submit: { _, _ in "inbox-id" }, persist: { _ in })
+        cache.setPage(oldPage, folder: .junkemail, at: Date())
+        try cache.enqueue("stable", from: .inbox, to: .archive)
+        let second = try XCTUnwrap(cache.moves?["stable"])
+        cache.setPage(oldPage, folder: .junkemail, at: Date())
+        XCTAssertTrue(cache.letters(in: .junkemail).isEmpty)
+        try cache.dismiss(second)
+        XCTAssertTrue(cache.letters(in: .junkemail).isEmpty)
+        XCTAssertEqual(cache.letters(in: .inbox).count, 1)
+
+        try cache.enqueue("stable", from: .inbox, to: .archive)
+        XCTAssertThrowsError(try cache.dismiss(second))
+        try await cache.reconcile(second, folderID: { _ in XCTFail("Obsolete request"); return "" },
+            locate: { _ in XCTFail("Obsolete request"); return nil },
+            submit: { _, _ in XCTFail("Obsolete request"); return "" }, persist: { _ in XCTFail("Obsolete request") })
+        XCTAssertEqual(cache.moves?["stable"]?.phase, .queued)
+    }
+
+    @MainActor func testRepeatedRowActionsPreserveUndoAndCurrentSnooze() throws {
+        let store = MailStore(directory: try temporaryDirectory())
+        let mail = try XCTUnwrap(store.snapshot.messages.first { $0.folder == .inbox })
+        store.toggleRead(mail)
+        store.toggleRead(mail)
+        XCTAssertEqual(store.message(mail.id)?.unread, !mail.unread)
+        XCTAssertTrue(store.move(mail.id, to: .inbox))
+        store.undoMove()
+        XCTAssertEqual(store.message(mail.id)?.unread, mail.unread)
+        let date = Date().addingTimeInterval(3600)
+        XCTAssertTrue(store.snooze(mail, until: date))
+        XCTAssertFalse(store.snooze(mail, until: nil))
+        XCTAssertEqual(store.message(mail.id)?.snoozedUntil, date)
+    }
+
+    private func moveFixture(owner: String = "one") -> OutlookCache {
+        let mail = OutlookLetter(id: "stable", conversationID: nil, subject: "Receipt", sender: "Shop",
+            address: "shop@example.com", received: Date(), text: "Keep this text", previewOnly: false, parentFolderID: "junk-id")
+        var cache = OutlookCache(owner: owner, checked: Date(), messages: [])
+        cache.setPage([mail], folder: .junkemail, at: Date())
+        return cache
+    }
+
+    func testLostMoveResponseSurvivesRestartAndStaleListings() async throws {
+        var cache = moveFixture()
+        let stalePage = cache.letters(in: .junkemail)
+        try cache.enqueue("stable", from: .junkemail, to: .inbox)
+        var disk = try JSONEncoder().encode(cache)
+        var posts = 0
+        let pending = try XCTUnwrap(cache.moves?["stable"])
+        do {
+            try await cache.reconcile(pending, folderID: { _ in "inbox-id" }, locate: { _ in "junk-id" },
+                submit: { _, _ in posts += 1; throw URLError(.timedOut) },
+                persist: { disk = try JSONEncoder().encode($0) })
+            XCTFail("Expected the connection to drop")
+        } catch let error as URLError { XCTAssertEqual(error.code, .timedOut) }
+
+        var restored = try JSONDecoder().decode(OutlookCache.self, from: disk)
+        let interrupted = try XCTUnwrap(restored.moves?["stable"])
+        XCTAssertEqual(interrupted.phase, .verifying)
+        try await restored.reconcile(interrupted, folderID: { _ in XCTFail("Destination already resolved"); return "" },
+            locate: { _ in "inbox-id" }, submit: { _, _ in posts += 1; return "inbox-id" }, persist: { _ in })
+        restored.setPage(stalePage, folder: .junkemail, at: Date())
+        restored.setPage([], folder: .inbox, at: Date())
+        XCTAssertEqual(posts, 1)
+        XCTAssertTrue(restored.letters(in: .junkemail).isEmpty)
+        XCTAssertEqual(restored.letters(in: .inbox).map(\.text), ["Keep this text"])
+        let confirmed = try XCTUnwrap(restored.moves?["stable"])
+        XCTAssertEqual(confirmed.phase, .confirmed)
+
+        try await restored.reconcile(confirmed, folderID: { _ in "" }, locate: { _ in "junk-id" },
+            submit: { _, _ in posts += 1; return "" }, persist: { _ in })
+        XCTAssertEqual(restored.moves?["stable"]?.phase, .changed)
+        XCTAssertEqual(restored.letters(in: .junkemail).count, 1)
+        XCTAssertTrue(restored.letters(in: .inbox).isEmpty)
+        XCTAssertEqual(posts, 1)
+    }
+
+    func testUnconfirmedMoveStillAtSourceRequiresExplicitRetry() async throws {
+        var cache = moveFixture()
+        try cache.enqueue("stable", from: .junkemail, to: .archive)
+        var sent = try XCTUnwrap(cache.moves?["stable"])
+        sent.phase = .verifying
+        sent.destinationID = "archive-id"
+        cache.moves?["stable"] = sent
+        try await cache.reconcile(sent, folderID: { _ in "" }, locate: { _ in "junk-id" },
+            submit: { _, _ in XCTFail("Must not repeat a write"); return "" }, persist: { _ in })
+        XCTAssertEqual(cache.moves?["stable"]?.phase, .retry)
+        XCTAssertEqual(cache.letters(in: .junkemail).count, 1)
+    }
+
+    func testFailedJournalWriteOrExternalMovePreventsSubmission() async throws {
+        var cache = moveFixture()
+        try cache.enqueue("stable", from: .junkemail, to: .inbox)
+        let pending = try XCTUnwrap(cache.moves?["stable"])
+        let beforeWrite = cache
+        do {
+            try await cache.reconcile(pending, folderID: { _ in "inbox-id" }, locate: { _ in "junk-id" },
+                submit: { _, _ in XCTFail("Must persist before submitting"); return "" },
+                persist: { _ in throw CocoaError(.fileWriteOutOfSpace) })
+            XCTFail("Expected storage failure")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteOutOfSpace) }
+        var restored = beforeWrite
+        try await restored.reconcile(pending, folderID: { _ in "inbox-id" }, locate: { _ in "other-id" },
+            submit: { _, _ in XCTFail("Message has already moved elsewhere"); return "" }, persist: { _ in })
+        XCTAssertEqual(restored.moves?["stable"]?.phase, .changed)
+        XCTAssertTrue(restored.letters(in: .junkemail).isEmpty)
+        XCTAssertEqual(moveFixture(owner: "two").letters(in: .junkemail).count, 1)
+    }
+
+    func testLegacyOutlookCacheRemainsReadableAndRequiresRefreshBeforeMove() throws {
+        let payload = #"{"owner":"one","checked":0,"messages":[{"id":"old","subject":"Old","sender":"A","address":"a@example.com","received":0,"text":"saved","previewOnly":false}]}"#
+        var cache = try JSONDecoder().decode(OutlookCache.self, from: Data(payload.utf8))
+        XCTAssertEqual(cache.letters(in: .inbox).first?.text, "saved")
+        XCTAssertThrowsError(try cache.enqueue("old", from: .inbox, to: .archive))
+    }
+
+    func testMissingServerMessageKeepsDownloadedCopyAfterFolderRefresh() async throws {
+        var cache = moveFixture()
+        try cache.enqueue("stable", from: .junkemail, to: .inbox)
+        let move = try XCTUnwrap(cache.moves?["stable"])
+        try await cache.reconcile(move, folderID: { _ in "inbox-id" }, locate: { _ in nil },
+            submit: { _, _ in XCTFail("No move may be sent for a missing message"); return "" }, persist: { _ in })
+        cache.setPage([], folder: .junkemail, at: Date())
+        let reopened = try JSONDecoder().decode(OutlookCache.self, from: JSONEncoder().encode(cache))
+        XCTAssertEqual(reopened.moves?["stable"]?.phase, .unavailable)
+        XCTAssertEqual(reopened.moves?["stable"]?.lastDownloaded?.text, "Keep this text")
+        XCTAssertTrue(reopened.letters(in: .junkemail).isEmpty)
+    }
+
+    func testDismissedMissingMessageKeepsCopyAndCanReappearInOutlook() async throws {
+        var cache = moveFixture()
+        try cache.enqueue("stable", from: .junkemail, to: .inbox)
+        let queued = try XCTUnwrap(cache.moves?["stable"])
+        try await cache.reconcile(queued, folderID: { _ in "inbox-id" }, locate: { _ in nil },
+            submit: { _, _ in XCTFail("Message is unavailable"); return "" }, persist: { _ in })
+        let unavailable = try XCTUnwrap(cache.moves?["stable"])
+        XCTAssertThrowsError(try cache.dismiss(queued))
+        try cache.dismiss(unavailable)
+        cache.setPage([], folder: .junkemail, at: Date())
+        var reopened = try JSONDecoder().decode(OutlookCache.self, from: JSONEncoder().encode(cache))
+        let dismissed = try XCTUnwrap(reopened.moves?["stable"])
+        XCTAssertEqual(dismissed.acknowledged, true)
+        XCTAssertEqual(dismissed.lastDownloaded?.text, "Keep this text")
+        XCTAssertFalse(dismissed.needsLocationCheck(folderID: "inbox-id", listed: false))
+        XCTAssertTrue(dismissed.needsLocationCheck(folderID: "inbox-id", listed: true))
+        try await reopened.reconcile(dismissed, folderID: { _ in "inbox-id" }, locate: { _ in "inbox-id" },
+            submit: { _, _ in XCTFail("Recovery should only read the current location"); return "" }, persist: { _ in })
+        XCTAssertEqual(reopened.moves?["stable"]?.phase, .confirmed)
+        XCTAssertEqual(reopened.letters(in: .inbox).map(\.text), ["Keep this text"])
+    }
+
+    func testOnlyUnsubmittedMovesCanBeCancelled() throws {
+        var cache = moveFixture()
+        try cache.enqueue("stable", from: .junkemail, to: .inbox)
+        let queued = try XCTUnwrap(cache.moves?["stable"])
+        var inFlight = queued
+        inFlight.phase = .verifying
+        cache.moves?["stable"] = inFlight
+        XCTAssertThrowsError(try cache.dismiss(inFlight))
+        XCTAssertThrowsError(try cache.dismiss(queued))
+        cache.moves?["stable"] = queued
+        try cache.dismiss(queued)
+        XCTAssertNil(cache.moves?["stable"])
+        XCTAssertEqual(cache.letters(in: .junkemail).map(\.text), ["Keep this text"])
+    }
+
+    @MainActor func testNotJunkExceptionSurvivesRestartAndAppliesOnlyToRestoredMessage() throws {
+        let directory = try temporaryDirectory()
+        let store = MailStore(directory: directory)
+        let first = try XCTUnwrap(store.snapshot.messages.first { $0.folder == .inbox })
+        var sibling = first
+        sibling.id = UUID().uuidString
+        store.snapshot.messages.append(sibling)
+        store.toggleBlock(first)
+        XCTAssertTrue(store.move(first.id, to: .inbox))
+        let restored = MailStore(directory: directory)
+        XCTAssertEqual(restored.message(first.id)?.restoredFromJunk, true)
+        restored.toggleBlock(first)
+        XCTAssertTrue(restored.update(sibling.id) { $0.folder = .inbox })
+        restored.toggleBlock(first)
+        XCTAssertEqual(restored.message(first.id)?.folder, .inbox)
+        XCTAssertEqual(restored.message(sibling.id)?.folder, .junk)
+        XCTAssertTrue(restored.isBlocked(first))
+        XCTAssertTrue(restored.move(first.id, to: .junk))
+        XCTAssertNil(restored.message(first.id)?.restoredFromJunk)
+        restored.undoMove()
+        XCTAssertEqual(restored.message(first.id)?.restoredFromJunk, true)
+    }
     private func temporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

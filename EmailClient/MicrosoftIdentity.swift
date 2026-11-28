@@ -17,6 +17,17 @@ struct MicrosoftIdentityRecord: Codable {
     var issue: String?
     var pinned: Bool?
     var lastCheck: Date?
+    var canMove: Bool?
+    var folderIssues: [String: String]?
+
+    mutating func recordIssue(_ message: String?, in folder: OutlookFolder) {
+        if folder == .inbox {
+            issue = message
+        } else {
+            if folderIssues == nil { folderIssues = [:] }
+            folderIssues?[folder.rawValue] = message
+        }
+    }
 
     mutating func signedIn(address: String, refreshToken: String) {
         self.address = address
@@ -118,9 +129,15 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
     struct Saved: Identifiable {
         let id: String
         let address: String
-        let issue: String?
+        let issues: [String: String]
+        var issue: String? {
+            OutlookFolder.allCases.compactMap { folder in
+                issues[folder.rawValue].map { folder.title + " · " + $0 }
+            }.first
+        }
         let pinned: Bool
         let lastCheck: Date?
+        var canMove = false
     }
     @Published private(set) var reading: String?
     @Published var saved: [Saved] = []
@@ -136,7 +153,14 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
     }
 
     func reload() {
-        do { saved = try IdentityKeychain.list().map { Saved(id: $0.subject, address: $0.address, issue: $0.issue ?? ($0.refreshToken == nil ? "Reconnect to enable inbox access." : nil), pinned: $0.pinned == true, lastCheck: $0.lastCheck) } }
+        do {
+            saved = try IdentityKeychain.list().map { record in
+                var issues = record.folderIssues ?? [:]
+                issues[OutlookFolder.inbox.rawValue] = record.issue ?? (record.refreshToken == nil ? "Reconnect to enable inbox access." : nil)
+                return Saved(id: record.subject, address: record.address, issues: issues,
+                             pinned: record.pinned == true, lastCheck: record.lastCheck, canMove: record.canMove == true)
+            }
+        }
         catch { status = error.localizedDescription }
     }
 
@@ -154,6 +178,15 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
         guard reading == nil, !busy else { return }
         do { try OutlookCache.remove(id); try IdentityKeychain.remove(id); reload(); status = "Account removed from this iPhone." }
         catch { status = error.localizedDescription }
+    }
+
+    func dismissMove(_ id: String, move: OutlookMove) throws -> OutlookCache {
+        guard !busy, reading == nil, var cache = try OutlookCache.read(id) else {
+            throw IdentityError("Refresh the mailbox before changing the move.")
+        }
+        try cache.dismiss(move)
+        try cache.write()
+        return cache
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { anchor! }
@@ -175,13 +208,14 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
     }
 
     @discardableResult
-    func connect(expected: String?) async -> OutlookCache? {
-        guard let subject = await authorize(expected: expected) else { return nil }
+    func connect(expected: String?, enableMoves: Bool = false) async -> OutlookCache? {
+        let writable = enableMoves || (expected.flatMap { id in saved.first { $0.id == id } }?.canMove == true)
+        guard let subject = await authorize(expected: expected, enableMoves: writable) else { return nil }
         do { return try await refresh(subject) }
         catch { status = error.localizedDescription; return nil }
     }
 
-    private func authorize(expected: String?) async -> String? {
+    private func authorize(expected: String?, enableMoves: Bool) async -> String? {
         guard !busy, reading == nil, let clientID, let bundle = Bundle.main.bundleIdentifier else { return nil }
         let attempt = UUID()
         activeAttempt = attempt
@@ -197,7 +231,7 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
             let authority = "https://login.microsoftonline.com/consumers/oauth2/v2.0/"
             var auth = URLComponents(string: authority + "authorize")!
             auth.queryItems = ["client_id": clientID, "redirect_uri": redirect, "response_type": "code",
-                "response_mode": "query", "scope": "User.Read Mail.Read offline_access", "state": state, "prompt": "select_account",
+                "response_mode": "query", "scope": enableMoves ? "User.Read Mail.ReadWrite offline_access" : "User.Read Mail.Read offline_access", "state": state, "prompt": "select_account",
                 "code_challenge": challenge, "code_challenge_method": "S256"].map { URLQueryItem(name: $0.key, value: $0.value) }
             anchor = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                 .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: { $0.isKeyWindow })
@@ -240,7 +274,7 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
                   let profile = try? JSONDecoder().decode(Profile.self, from: profileData) else { throw IdentityError("Could not verify the Microsoft identity.") }
             // Personal Graph IDs can be opaque strings. Preserve the complete value as the credential identity.
             guard attempt == activeAttempt, !Task.isCancelled else { return nil }
-            try accept(profileID: profile.id, address: profile.mail ?? profile.userPrincipalName ?? "", expected: expected, refreshToken: renewal)
+            try accept(profileID: profile.id, address: profile.mail ?? profile.userPrincipalName ?? "", expected: expected, refreshToken: renewal, canMove: tokens.canMove)
             reload()
             return profile.id
         } catch {
@@ -249,16 +283,19 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
         }
     }
 
-    private func accept(profileID: String, address: String, expected: String?, refreshToken: String) throws {
+    private func accept(profileID: String, address: String, expected: String?, refreshToken: String, canMove: Bool) throws {
         guard !profileID.isEmpty, !address.isEmpty else { throw IdentityError("Microsoft returned an incomplete identity.") }
         let subject = profileID
         guard expected == nil || expected == subject else { throw IdentityError("A different Microsoft account was selected. The saved identity was preserved.") }
         var record = try IdentityKeychain.existingRecord(subject) ?? MicrosoftIdentityRecord(subject: subject, address: address)
+        record.canMove = canMove
         record.signedIn(address: address, refreshToken: refreshToken)
         try IdentityKeychain.store(record, reconnecting: expected != nil)
     }
     private struct Tokens: Decodable {
         let access_token: String
+        let scope: String?
+        var canMove: Bool { scope?.lowercased().split(separator: " ").contains("mail.readwrite") == true }
         let refresh_token: String?
     }
 
@@ -281,13 +318,20 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
         return request
     }
 
-    func refresh(_ id: String) async throws -> OutlookCache {
+    func refresh(_ id: String, folder: OutlookFolder = .inbox,
+                 moving: (id: String, source: OutlookFolder, destination: OutlookFolder)? = nil) async throws -> OutlookCache {
         guard !busy, reading == nil else { throw IdentityError("An account connection is already in progress.") }
         guard let clientID else { throw IdentityError("This build needs a Microsoft client ID.") }
         reading = id
         status = ""
         defer { reading = nil }
         var record = try IdentityKeychain.record(id)
+        var cache = try OutlookCache.read(id) ?? OutlookCache(owner: id, checked: .distantPast, messages: [])
+        if let moving {
+            guard record.canMove == true else { throw IdentityError("Enable folder moves with Microsoft first.") }
+            try cache.enqueue(moving.id, from: moving.source, to: moving.destination)
+            try cache.write()
+        }
         let http = Self.transport()
         defer { http.finishTasksAndInvalidate() }
         do {
@@ -305,19 +349,68 @@ final class OutlookSignIn: NSObject, ObservableObject, ASWebAuthenticationPresen
                 record.refreshToken = next
                 try IdentityKeychain.store(record, reconnecting: true)
             }
-            let cache = try await OutlookCache.fetch(id, token: tokens.access_token, http: http)
+            let api = OutlookMoveAPI(token: tokens.access_token, http: http)
+            record.canMove = tokens.canMove
+            if let pending = cache.moves?.values.first(where: { $0.pending }) {
+                if pending.phase == .queued && !tokens.canMove {
+                    status = "Folder move is waiting. Reconnect and enable folder moves with Microsoft."
+                } else {
+                    try await cache.reconcile(pending, folderID: api.folderID, locate: api.locate, submit: api.submit) { try $0.write() }
+                }
+            }
+            let folderID: String
+            if let known = cache.folderIDs?[folder.rawValue] { folderID = known }
+            else {
+                folderID = try await api.folderID(folder)
+                if cache.folderIDs == nil { cache.folderIDs = [:] }
+                cache.folderIDs?[folder.rawValue] = folderID
+            }
+            let fetched = try await OutlookCache.fetch(folder, token: tokens.access_token, http: http)
+            var currentFolderID = folderID
+            if fetched.contains(where: { $0.parentFolderID != folderID }) {
+                currentFolderID = try await api.folderID(folder)
+                cache.folderIDs?[folder.rawValue] = currentFolderID
+            }
+            try OutlookCache.validateFolder(fetched, expected: currentFolderID)
+            let page = fetched
+            try Task.checkCancellation()
+            cache.setPage(page, folder: folder, at: Date())
+            // Check a bounded number of receipts whose folder listing no longer agrees.
+            let listedIDs = Set(page.map(\.id))
+            let discrepancies = (cache.moves ?? [:]).values.filter {
+                $0.needsLocationCheck(folderID: currentFolderID, listed: listedIDs.contains($0.id))
+            }.sorted { $0.checked < $1.checked }
+            for receipt in discrepancies.prefix(3) {
+                do {
+                    try await cache.reconcile(receipt, folderID: api.folderID, locate: api.locate, submit: api.submit) { try $0.write() }
+                } catch where error is OutlookMoveError || error is URLError || error is DecodingError {
+                    try Task.checkCancellation()
+                    if status.isEmpty { status = "Folder refreshed. An earlier move still needs a location check." }
+                    break
+                }
+            }
+            let unnamed = (cache.moves ?? [:]).values.filter { move in
+                guard move.phase == .changed, let parent = move.observedID else { return false }
+                return move.observedName == nil && cache.folderIDs?.values.contains(parent) != true
+            }
+            for move in unnamed.prefix(3) {
+                if status.isEmpty, let id = move.observedID, let name = try? await api.folderName(id) {
+                    cache.moves?[move.id]?.observedName = name
+                }
+            }
             try Task.checkCancellation()
             try cache.write()
-            record.checkedInbox(at: cache.checked)
+            if folder == .inbox { record.checkedInbox(at: cache.checked) }
+            else { record.recordIssue(nil, in: folder) }
             try IdentityKeychain.store(record, reconnecting: true)
             reload()
             return cache
         } catch {
             if Task.isCancelled { throw CancellationError() }
-            let problem = (error as? IdentityError)?.message ?? (error is URLError
+            let problem = (error as? IdentityError)?.message ?? (error as? OutlookMoveError)?.message ?? (error is URLError
                 ? "Couldn’t reach Microsoft. Check your connection and try again."
                 : "Couldn’t finish reading or saving this inbox. Try again.")
-            record.issue = problem
+            record.recordIssue(problem, in: folder)
             try? IdentityKeychain.store(record, reconnecting: true)
             reload()
             throw IdentityError(problem)
@@ -332,7 +425,7 @@ struct OutlookIdentityView: View {
     var body: some View {
         Form {
             Section {
-                Text("Connect a personal Outlook.com account to read the 50 most recent inbox messages directly from Microsoft.")
+                Text("Connect a personal Outlook.com account to read the latest 50 messages in each supported folder. You can enable folder moves separately.")
                 if auth.clientID != nil {
                     Button("Sign in with Microsoft") { Task { await auth.connect(expected: nil) } }
                 } else { Text("This build needs a registered Microsoft client ID to enable sign-in.").font(.caption) }
@@ -368,12 +461,17 @@ struct OutlookLetter: Codable, Identifiable {
     let received: Date
     let text: String
     let previewOnly: Bool
+    var parentFolderID: String?
 }
 
 struct OutlookCache: Codable {
     let owner: String
-    let checked: Date
-    let messages: [OutlookLetter]
+    var checked: Date
+    var messages: [OutlookLetter]
+    var otherPages: [String: [OutlookLetter]]?
+    var folderIDs: [String: String]?
+    var folderChecks: [String: Date]?
+    var moves: [String: OutlookMove]?
 
     private static func location(_ id: String, create: Bool) throws -> URL {
         let manager = FileManager.default
@@ -413,7 +511,7 @@ struct OutlookCache: Codable {
             parts.path.hasPrefix("/v1.0/")
     }
 
-    static func fetch(_ owner: String, token: String, http: URLSession) async throws -> Self {
+    static func fetch(_ folder: OutlookFolder, token: String, http: URLSession) async throws -> [OutlookLetter] {
         struct Sender: Decodable {
             struct Address: Decodable { let name: String?; let address: String? }
             let emailAddress: Address?
@@ -422,6 +520,7 @@ struct OutlookCache: Codable {
         struct Row: Decodable {
             let id: String
             let conversationId: String?
+            let parentFolderId: String
             let receivedDateTime: String
             let from: Sender?
             let subject: String?
@@ -433,10 +532,10 @@ struct OutlookCache: Codable {
             let next: URL?
             enum CodingKeys: String, CodingKey { case value; case next = "@odata.nextLink" }
         }
-        var query = URLComponents(string: "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages")!
+        var query = URLComponents(string: "https://graph.microsoft.com/v1.0/me/mailFolders/" + folder.rawValue + "/messages")!
         query.queryItems = [URLQueryItem(name: "$top", value: "10"),
                             URLQueryItem(name: "$orderby", value: "receivedDateTime desc"),
-                            URLQueryItem(name: "$select", value: "id,conversationId,receivedDateTime,from,subject,body,bodyPreview")]
+                            URLQueryItem(name: "$select", value: "id,parentFolderId,conversationId,receivedDateTime,from,subject,body,bodyPreview")]
         let dates = ISO8601DateFormatter()
         let fractions = ISO8601DateFormatter()
         fractions.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -461,18 +560,18 @@ struct OutlookCache: Codable {
             }
             let page = try JSONDecoder().decode(Page.self, from: data)
             for row in page.value where letters.count < 50 {
-                guard !row.id.isEmpty, let date = fractions.date(from: row.receivedDateTime) ?? dates.date(from: row.receivedDateTime) else {
+                guard !row.id.isEmpty, !row.parentFolderId.isEmpty, let date = fractions.date(from: row.receivedDateTime) ?? dates.date(from: row.receivedDateTime) else {
                     throw IdentityError("Microsoft returned an incomplete message. Refresh again.")
                 }
                 guard seen.insert(row.id).inserted else { continue }
                 let full = row.body.flatMap { $0.contentType.lowercased() == "text" ? $0.content : nil }
                 letters.append(OutlookLetter(id: row.id, conversationID: row.conversationId, subject: row.subject ?? "",
                     sender: row.from?.emailAddress?.name ?? "", address: row.from?.emailAddress?.address ?? "",
-                    received: date, text: full ?? row.bodyPreview ?? "", previewOnly: full == nil))
+                    received: date, text: full ?? row.bodyPreview ?? "", previewOnly: full == nil, parentFolderID: row.parentFolderId))
             }
             next = page.next
         }
-        return Self(owner: owner, checked: Date(), messages: letters.sorted { $0.received > $1.received })
+        return letters.sorted { $0.received > $1.received }
     }
 }
 
@@ -481,53 +580,152 @@ struct OutlookReader: View {
     let item: OutlookSignIn.Saved
     @State private var cache: OutlookCache?
     @State private var errorText: String?
-    private var issue: String? { errorText ?? auth.saved.first { $0.id == item.id }?.issue }
+    @State private var folder: OutlookFolder = .inbox
+    @State private var confirmation: OutlookMove?
+    private var account: OutlookSignIn.Saved { auth.saved.first { $0.id == item.id } ?? item }
+    private var issue: String? { errorText ?? account.issues[folder.rawValue] }
+    private var working: Bool { auth.busy || auth.reading != nil }
 
-    private func refresh() async {
-        do { cache = try await auth.refresh(item.id); errorText = nil }
-        catch { if !Task.isCancelled { errorText = error.localizedDescription } }
+    private func refresh(moving: (id: String, source: OutlookFolder, destination: OutlookFolder)? = nil) async {
+        let movingID = moving?.id ?? cache?.moves?.values.first(where: { $0.pending })?.id
+        do {
+            let updated = try await auth.refresh(item.id, folder: folder, moving: moving)
+            cache = updated
+            errorText = auth.status.isEmpty ? nil : auth.status
+            if let movingID, let move = updated.moves?[movingID], move.phase == .confirmed {
+                confirmation = move
+            }
+        } catch {
+            if !Task.isCancelled { errorText = error.localizedDescription }
+            if let saved = try? OutlookCache.read(item.id) { cache = saved }
+        }
+    }
+
+    private func connect(enableMoves: Bool) async {
+        if let downloaded = await auth.connect(expected: item.id, enableMoves: enableMoves) {
+            cache = downloaded
+            errorText = auth.status.isEmpty ? nil : auth.status
+            if folder != .inbox { await refresh() }
+        } else {
+            errorText = auth.status.isEmpty ? account.issues[folder.rawValue] : auth.status
+            if let saved = try? OutlookCache.read(item.id) { cache = saved }
+        }
+    }
+
+    private func moveRow(_ move: OutlookMove, in cache: OutlookCache) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: move.subject.isEmpty ? "(No subject)" : move.subject).font(.headline)
+            Text(verbatim: cache.status(of: move)).font(.subheadline)
+            if move.phase == .retry {
+                Button("Retry move to " + move.destination.title) {
+                    Task { await refresh(moving: (move.id, move.source, move.destination)) }
+                }.disabled(working || cache.moves?.values.contains(where: { $0.pending }) == true)
+            }
+            if move.phase != .verifying {
+                Button(move.phase == .queued ? "Cancel move" : "Dismiss") {
+                    do { self.cache = try auth.dismissMove(item.id, move: move) }
+                    catch { errorText = error.localizedDescription }
+                }.disabled(working)
+            }
+        }.buttonStyle(.borderless)
+    }
+
+    private func messageRow(_ mail: OutlookLetter, messages: [OutlookLetter], hasPending: Bool) -> some View {
+        HStack {
+            NavigationLink {
+                OutlookConversation(mail: mail, messages: messages)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: mail.sender.isEmpty ? mail.address : mail.sender).font(.headline)
+                    if !mail.sender.isEmpty { Text(verbatim: mail.address).font(.caption).foregroundStyle(.secondary) }
+                    Text(verbatim: mail.subject.isEmpty ? "(No subject)" : mail.subject).lineLimit(2)
+                }
+            }
+            if account.canMove, mail.parentFolderID != nil {
+                Menu {
+                    ForEach(OutlookFolder.allCases.filter { $0 != folder }) { destination in
+                        Button(folder == .junkemail && destination == .inbox ? "Not Junk · Move to Inbox" : "Move to " + destination.title) {
+                            Task { await refresh(moving: (mail.id, folder, destination)) }
+                        }
+                    }
+                } label: { Image(systemName: "folder").frame(minWidth: 44, minHeight: 44) }
+                .accessibilityLabel("Move " + (mail.subject.isEmpty ? "message" : mail.subject))
+                .disabled(working || hasPending)
+            }
+        }
+    }
+
+    @ViewBuilder private func contents(_ cache: OutlookCache) -> some View {
+        let receipts = (cache.moves ?? [:]).values.sorted { $0.checked > $1.checked }
+        let attention = receipts.filter { $0.phase != .confirmed && $0.acknowledged != true }
+        let copies = receipts.filter { $0.phase == .unavailable || $0.phase == .changed }.compactMap(\.lastDownloaded)
+        let hasPending = receipts.contains { $0.pending }
+        if !attention.isEmpty {
+            Section("Move status") {
+                ForEach(attention) { move in moveRow(move, in: cache) }
+            }
+        }
+        if !copies.isEmpty {
+            DisclosureGroup("Saved copies (\(copies.count))") {
+                ForEach(copies) { mail in
+                    NavigationLink {
+                        OutlookConversation(mail: mail, messages: [], savedCopy: true)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(verbatim: mail.subject.isEmpty ? "(No subject)" : mail.subject)
+                            Text(verbatim: mail.address).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        let messages = cache.letters(in: folder)
+        if messages.isEmpty && cache.folderChecks?[folder.rawValue] != nil {
+            Text("No messages in " + folder.title).foregroundStyle(.secondary)
+        }
+        ForEach(messages) { mail in messageRow(mail, messages: messages, hasPending: hasPending) }
     }
 
     var body: some View {
         List {
             Section {
                 Text(verbatim: item.address)
-                if let cache { Text("Last successful check · " + cache.checked.formatted()).font(.caption) }
+                Picker("Folder", selection: $folder) {
+                    ForEach(OutlookFolder.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).disabled(working)
+                if let checked = cache?.folderChecks?[folder.rawValue] ?? (folder == .inbox ? cache?.checked : nil), checked != .distantPast {
+                    Text("Last checked " + checked.formatted()).font(.caption).foregroundStyle(.secondary)
+                }
                 if let issue { Label(issue, systemImage: "exclamationmark.triangle").font(.subheadline) }
-                if auth.reading == item.id { ProgressView("Checking inbox…") }
-                if auth.busy { ProgressView("Connecting to Microsoft…") }
-                Button("Reconnect with Microsoft") {
-                    Task {
-                        errorText = nil
-                        if let downloaded = await auth.connect(expected: item.id) { cache = downloaded }
-                    }
-                }.disabled(auth.busy || auth.reading != nil || auth.clientID == nil)
-                if !auth.status.isEmpty { Text(verbatim: auth.status).font(.caption) }
-            }
-            if let cache {
-                if cache.messages.isEmpty { Text("The inbox was empty at the last successful check.") }
-                ForEach(cache.messages) { mail in
-                    NavigationLink {
-                        OutlookConversation(mail: mail, messages: cache.messages)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: mail.sender.isEmpty ? mail.address : mail.sender).font(.headline)
-                            if !mail.sender.isEmpty { Text(verbatim: mail.address).font(.caption).foregroundStyle(.secondary) }
-                            Text(verbatim: mail.subject.isEmpty ? "(No subject)" : mail.subject).lineLimit(2)
-                        }
-                    }
+                if working { ProgressView("Contacting Microsoft…") }
+                else if let confirmation { Label("Moved to " + confirmation.destination.title, systemImage: "checkmark.circle").font(.subheadline) }
+                if !account.canMove {
+                    Button("Enable folder moves") { Task { await connect(enableMoves: true) } }
+                        .disabled(working || auth.clientID == nil)
+                }
+                if issue != nil {
+                    Button("Reconnect with Microsoft") { Task { await connect(enableMoves: false) } }
+                        .disabled(working || auth.clientID == nil)
                 }
             }
+            if let cache { contents(cache) }
         }
-        .navigationTitle("Outlook inbox")
+        .navigationTitle("Outlook mail")
         .refreshable { await refresh() }
         .toolbar {
             Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                .disabled(auth.busy || auth.reading != nil || auth.clientID == nil)
+                .disabled(working || auth.clientID == nil)
         }
-        .task(id: item.id) {
-            do { cache = try OutlookCache.read(item.id) } catch { errorText = "The downloaded inbox couldn’t be opened." }
-            if cache == nil || Date().timeIntervalSince(cache?.checked ?? .distantPast) > 300 { await refresh() }
+        .task(id: confirmation?.checked) {
+            guard confirmation != nil else { return }
+            do { try await Task.sleep(for: .seconds(6)); confirmation = nil } catch {}
+        }
+        .task(id: folder) {
+            confirmation = nil
+            errorText = nil
+            do { cache = try OutlookCache.read(item.id) } catch { errorText = "The downloaded mail couldn’t be opened."; return }
+            let check = cache?.folderChecks?[folder.rawValue] ?? .distantPast
+            if cache?.moves?.values.contains(where: { $0.pending }) == true || Date().timeIntervalSince(check) > 300 { await refresh() }
         }
     }
 }
@@ -535,6 +733,7 @@ struct OutlookReader: View {
 private struct OutlookConversation: View {
     let mail: OutlookLetter
     let messages: [OutlookLetter]
+    var savedCopy = false
     private func content(_ letter: OutlookLetter) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: letter.address)
@@ -550,6 +749,6 @@ private struct OutlookConversation: View {
             ForEach(others) { letter in
                 DisclosureGroup { content(letter) } label: { Text(verbatim: letter.sender.isEmpty ? letter.address : letter.sender) }
             }
-        }.navigationTitle("Conversation").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(savedCopy ? "Saved copy" : "Conversation").navigationBarTitleDisplayMode(.inline)
     }
 }

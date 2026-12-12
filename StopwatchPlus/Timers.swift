@@ -91,7 +91,7 @@ extension Store {
     }
 }
 
-private struct TimerHero:private struct TimerHero: View {
+private struct TimerHero: View {
     @EnvironmentObject var store:Store
     let timer: Session
     var body:some View {

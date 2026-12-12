@@ -219,7 +219,7 @@ function frame(ts){if(page===1&&current().start&&ts-lastFrame>=16){lastFrame=ts;
 function modal(title,html){$('#overlay').innerHTML='<div class="sheet" role="dialog" aria-modal="true"><header><h2 class="cut">'+esc(title)+'</h2>'+btn('close',icon('close'),'circle','','Close')+'</header>'+html+'</div>'}
 const closeModal=()=>$('#overlay').replaceChildren(),field=(name,title,v='',type='text',params='required')=>'<label>'+title+'<input name="'+name+'" type="'+type+'" value="'+esc(v)+'" '+params+'></label>',check=(name,title,val)=>'<label class="check"><input type=checkbox name="'+name+'" '+(val?'checked':'')+'>'+title+'</label>';
 function form(title,html,save){
-modal(title,'<form>'+html+'<button class="solid action">Save</button></form>');
+modal(title,'<form>'+html+'<button class="solid action">'+(title==='Quick timer'?'Start':'Save')+'</button></form>');
 $('form').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target);if(f.has('name')&&!f.get('name').trim())return;if(save(Object.fromEntries(f),f)===false)return;closeModal();render()}}
 function editCounter(c){form('Counter',field('name','Name',c.name)+field('step','Step',c.step,'number','min=1 max=1000 required')+field('goal','Goal · 0 for no goal',c.goal,'number','min=0 max=999999999 required'),v=>{Object.assign(c,{name:v.name,goal:+v.goal,step:+v.step});if(!d.counters.includes(c))d.counters.push(c)})}
 const stepRow=(name,sec)=>'<div class="step"><input aria-label="Step name" name="phase" value="'+esc(name)+'" required><input aria-label="Seconds" name="seconds" value="'+sec+'" type="number" min="1" max="8553600" required>'+btn('removeStep',icon('close'),'mini','','Remove step')+'</div>';

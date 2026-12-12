@@ -160,6 +160,7 @@ struct AlarmEditor:View {
     @Environment(\.dismiss) var dismiss
     @State var draft:Wake
     @State private var confirm = false
+    @State private var disable = false
     var time: Binding<Date> {
         Binding(get:{ draft.date },set:{ value in
             draft.hour = Calendar.current.component(.hour,from:value)
@@ -215,8 +216,16 @@ struct AlarmEditor:View {
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(store.alarmBusy) }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("Save") { submit(false) }.disabled(store.alarmBusy || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    Button("Save") {
+                        if store.data.confirmOff == true && !draft.enabled &&
+                            store.data.alarms?.contains(where:{ $0.id == draft.id && $0.enabled && !$0.weekdays.isEmpty }) == true {
+                            disable = true
+                        } else { submit(false) }
+                    }.disabled(store.alarmBusy || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
+            }
+            .confirmationDialog("Turn off repeating alarm?",isPresented:$disable) {
+                Button("Turn off",role:.destructive) { submit(false) }
             }
             .confirmationDialog("Delete this alarm?",isPresented:$confirm) {
                 Button("Delete alarm",role:.destructive) { submit(true) }

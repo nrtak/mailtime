@@ -181,3 +181,23 @@ extension EngineTests {
     }
 }
 
+
+
+extension EngineTests {
+    func testClockUsesLocalComponents() throws {
+        var local = Calendar(identifier:.gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT:19800))
+        XCTAssertEqual(dialSeconds(Date(timeIntervalSince1970:7),calendar:local),19807)
+    }
+    func testNextWeeklyAlarm() throws {
+        var utc = Calendar(identifier:.gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT:0))
+        let monday = try XCTUnwrap(utc.date(from:DateComponents(year:2026,month:12,day:7,hour:7,minute:0)))
+        var wake = Wake()
+        wake.weekdays = [0]
+        XCTAssertEqual(wake.next(monday,calendar:utc),monday.addingTimeInterval(7*86400))
+        wake.enabled = false
+        XCTAssertNil(wake.next(monday,calendar:utc))
+    }
+}
+

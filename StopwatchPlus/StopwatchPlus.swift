@@ -340,12 +340,10 @@ struct BigFace:View {
                     let over = session?.overtime == true && elapsed > total
                     let time = watch ? elapsed:over ? elapsed-total:max(0,total-elapsed)
                     let text = session == nil ? clockText(now,.current,store.data.use24,seconds:true):(over ? "+":"")+display(time,fractions:watch)
-                    let clock = Calendar.current.dateComponents([.hour,.minute,.second],from:now)
-                    let seconds = Double((clock.hour ?? 0)*3600+(clock.minute ?? 0)*60+(clock.second ?? 0))
                     let layout = wide ? AnyLayout(HStackLayout()):AnyLayout(VStackLayout())
                     layout {
                         if face == "Analog" {
-                            Dial(seconds:session == nil ? seconds:time,clock:session == nil)
+                            Dial(seconds:session == nil ? dialSeconds(now):time,clock:session == nil)
                         } else if face == "Circular" {
                             let fraction = total > 0 ? min(1,elapsed/total):(session == nil ? now.timeIntervalSince1970:elapsed).truncatingRemainder(dividingBy:60)/60
                             ZStack {

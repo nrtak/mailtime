@@ -1,0 +1,94 @@
+
+
+import WatchConnectivity
+import SwiftUI
+
+@main struct PlusCompanion:App {
+    @StateObject private var link = Phone()
+    @Environment(\.scenePhase) var phase
+    var body:some Scene {
+        WindowGroup {
+            NavigationStack {
+                List {
+                    if !link.message.isEmpty { Text(link.message).font(.caption) }
+                    ForEach(link.rows) { item in
+                        VStack(alignment:.leading) {
+                            Text(item.name).lineLimit(1)
+                            TimelineView(.periodic(from:.now,by:1)) { time in
+                                let delta = item.running ? max(0,time.date.timeIntervalSince(item.stamp)):0
+                                let n = max(0,Int(ceil(item.seconds + (item.watch ? delta:-delta))))
+                                Text(String(format:"%02d:%02d",n/60,n%60)).monospacedDigit().font(.title3)
+                            }
+                            HStack {
+                                Button { link.send(item.running ? "pause":"resume",item.id) } label: {
+                                    Image(systemName:item.running ? "pause.fill":"play.fill")
+                                }
+                                if !item.watch || item.running {
+                                    Button(item.watch ? "Lap":"+1m") { link.send(item.watch ? "lap":"minute",item.id) }
+                                }
+                            }.buttonStyle(.bordered)
+                        }
+                    }
+                    Button("Start stopwatch") { link.send("quick",minutes:0) }.tint(.orange)
+                    ForEach([5,15],id:\.self) { n in Button("\(n) minutes") { link.send("quick",minutes:n) } }
+                    Button("Refresh") { link.send("refresh") }
+                }.disabled(link.busy).navigationTitle("Stopwatch Plus")
+            }.task(id:phase) {
+                guard phase == .active else { return }
+                link.send("refresh")
+            }
+        }
+    }
+}
+
+struct Run:Identifiable {
+    let id:String
+    let name:String
+    let running:Bool
+    let watch:Bool
+    let seconds:Double
+    let stamp:Date
+    init?(_ row:[String:Any]) {
+        guard let id = row["id"] as? String, let name = row["name"] as? String,
+              let running = row["running"] as? Bool, let watch = row["watch"] as? Bool,
+              let seconds = row["seconds"] as? Double, let stamp = row["stamp"] as? Date else { return nil }
+        self.id = id; self.name = name; self.running = running
+        self.watch = watch; self.seconds = seconds; self.stamp = stamp
+    }
+}
+
+final class Phone:NSObject,ObservableObject,WCSessionDelegate {
+    @Published var message = "Connecting to iPhone…"
+    @Published var rows:[Run] = []
+    @Published var busy = false
+    override init() {
+        super.init()
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+    func session(_ session:WCSession,activationDidCompleteWith activationState:WCSessionActivationState,error:Error?) {
+        DispatchQueue.main.async { self.send("refresh") }
+    }
+    func sessionReachabilityDidChange(_ session:WCSession) {
+        DispatchQueue.main.async { self.send("refresh") }
+    }
+    func send(_ command:String,_ id:String = "",minutes:Int = 0) {
+        guard !busy else { return }
+        let channel = WCSession.default
+        guard channel.activationState == .activated, channel.isReachable else {
+            message = "Reconnect iPhone to control sessions."
+            return
+        }
+        busy = true
+        channel.sendMessage(["command":command,"id":id,"minutes":minutes]) { reply in
+            DispatchQueue.main.async {
+                self.rows = (reply["rows"] as? [[String:Any]] ?? []).compactMap(Run.init)
+                self.message = reply["warning"] as? String ?? ""
+                self.busy = false
+            }
+        } errorHandler:{ _ in
+            DispatchQueue.main.async { self.message = "Refresh to verify the current session."; self.busy = false }
+        }
+    }
+}
+

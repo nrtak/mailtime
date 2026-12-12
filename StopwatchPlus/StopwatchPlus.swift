@@ -138,11 +138,12 @@ struct Dashboard: View {
             }
         }
         .task(id:scene) {
-            UIApplication.shared.isIdleTimerDisabled = scene == .active && store.data.stayAwake
+            UIApplication.shared.isIdleTimerDisabled = scene == .active && (store.data.stayAwake || store.expanded != nil)
             guard scene == .active else { return }
             store.synchronizeAlarms()
             store.syncActivities()
             store.reconcile()
+            store.syncSaved()
             store.refresh()
             while !Task.isCancelled {
                 try? await Task.sleep(for:.seconds(1))
@@ -320,7 +321,7 @@ struct BigFace:View {
             let wide = geo.size.width > geo.size.height
             VStack(spacing:6) {
                 HStack {
-                    Text(session?.name ?? "Local time").font(.headline).lineLimit(1)
+                    if face != "Minimal" { Text(session?.name ?? "Local time").font(.headline).lineLimit(1) }
                     Spacer()
                     if locked {
                         Label("Hold to unlock",systemImage:"lock.fill").padding(12)
@@ -339,10 +340,12 @@ struct BigFace:View {
                     let over = session?.overtime == true && elapsed > total
                     let time = watch ? elapsed:over ? elapsed-total:max(0,total-elapsed)
                     let text = session == nil ? clockText(now,.current,store.data.use24,seconds:true):(over ? "+":"")+display(time,fractions:watch)
+                    let clock = Calendar.current.dateComponents([.hour,.minute,.second],from:now)
+                    let seconds = Double((clock.hour ?? 0)*3600+(clock.minute ?? 0)*60+(clock.second ?? 0))
                     let layout = wide ? AnyLayout(HStackLayout()):AnyLayout(VStackLayout())
                     layout {
                         if face == "Analog" {
-                            Dial(seconds:session == nil ? now.timeIntervalSince(Calendar.current.startOfDay(for:now)):time,clock:session == nil)
+                            Dial(seconds:session == nil ? seconds:time,clock:session == nil)
                         } else if face == "Circular" {
                             let fraction = total > 0 ? min(1,elapsed/total):(session == nil ? now.timeIntervalSince1970:elapsed).truncatingRemainder(dividingBy:60)/60
                             ZStack {

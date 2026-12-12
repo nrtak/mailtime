@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import Charts
+import UniformTypeIdentifiers
 
 extension Session {
     func snapshot(at now:Date) -> Record {
@@ -79,7 +80,7 @@ struct SaveEditor:View {
                         store.data.keep(draft)
                         store.persist()
                         if store.storageError { store.data.saved = original; failed = true }
-                        else { store.pulse(); dismiss() }
+                        else { store.syncSaved(); store.pulse(); dismiss() }
                     }.disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -130,8 +131,11 @@ struct SavedList:View {
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Delete saved session?",isPresented:Binding(get:{deletion != nil},set:{ if !$0 {deletion = nil} }),presenting:deletion) { item in
                 Button("Delete "+item.name,role:.destructive) {
+                    if store.data.syncFolder != nil {
+                        store.data.removedRecords = (store.data.removedRecords ?? []).union([item.id])
+                    }
                     store.data.saved?.removeAll { $0.id == item.id }
-                    store.persist()
+                    store.persist(); store.syncSaved()
                 }
             }
         }
@@ -255,6 +259,112 @@ extension Record {
             result += fields.map(quote).joined(separator:",")+"\r\n"
         }
         return result
+    }
+}
+
+
+
+struct SyncSettings:View {
+    @EnvironmentObject var store:Store
+    @State private var choose = false
+    var body:some View {
+        Section {
+            if store.data.syncFolder == nil {
+                Button("Choose sync folder") { choose = true }
+            } else {
+                Button("Sync now") { store.syncSaved() }.disabled(store.syncing)
+                Button("Disconnect folder") {
+                    store.data.syncFolder = nil
+                    store.data.removedRecords = nil
+                    store.syncStatus = ""
+                    store.persist()
+                }.disabled(store.syncing)
+            }
+            if !store.syncStatus.isEmpty { Text(store.syncStatus).font(.footnote) }
+        } header:{ Text("Saved session sync") } footer:{
+            Text("Optional. Choose the same private iCloud Drive folder on each device. Saved records, notes and deletions sync on launch, on return and after edits. Disconnecting keeps existing copies. Anyone with folder access can read these files.")
+        }.fileImporter(isPresented:$choose,allowedContentTypes:[.folder]) { result in
+            do {
+                let url = try result.get()
+                guard url.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+                defer { url.stopAccessingSecurityScopedResource() }
+                store.data.syncFolder = try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
+                store.persist()
+                store.syncSaved()
+            } catch { store.syncStatus = "Choose a writable folder." }
+        }
+    }
+}
+
+private struct RecordSync {
+    var bookmark:Data
+    var records:[Record]
+    var deleted:Set<UUID>
+    mutating func run() throws {
+        var stale = false
+        let base = try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
+        guard base.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+        defer { base.stopAccessingSecurityScopedResource() }
+        if stale { bookmark = try base.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil) }
+        let dir = base.appendingPathComponent("Stopwatch Plus",isDirectory:true)
+        let fm = FileManager.default
+        try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+        let paths = try fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil)
+        for url in paths where url.pathExtension == "removed" {
+            if let id = UUID(uuidString:url.deletingPathExtension().lastPathComponent) { deleted.insert(id) }
+        }
+        for id in deleted {
+            let marker = dir.appendingPathComponent(id.uuidString+".removed")
+            if !fm.fileExists(atPath:marker.path) { try Data().write(to:marker,options:.atomic) }
+            let path = dir.appendingPathComponent(id.uuidString+".session")
+            if fm.fileExists(atPath:path.path) { try fm.removeItem(at:path) }
+        }
+        records.removeAll { deleted.contains($0.id) }
+        let local = Set(records.map(\.id))
+        for record in records {
+            let url = dir.appendingPathComponent(record.id.uuidString+".session")
+            if !fm.fileExists(atPath:url.path) { try JSONEncoder().encode(record).write(to:url,options:.atomic) }
+        }
+        for url in paths where url.pathExtension == "session" {
+            guard let id = UUID(uuidString:url.deletingPathExtension().lastPathComponent),
+                  !local.contains(id), !deleted.contains(id) else { continue }
+            var problem:NSError?
+            var result:Result<Record,Error>?
+            NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&problem) { path in
+                result = Result { try JSONDecoder().decode(Record.self,from:Data(contentsOf:path)) }
+            }
+            if let problem { throw problem }
+            if let r = try result?.get(), r.id == id, r.duration >= 0, r.duration < 1e12 { records.append(r) }
+        }
+    }
+}
+extension Store {
+    func syncSaved() {
+        guard let key = data.syncFolder, !storageError else { return }
+        if syncing { queuedSync = true; return }
+        syncing = true
+        syncStatus = "Syncing…"
+        let snapshot = RecordSync(bookmark:key,records:data.saved ?? [],deleted:data.removedRecords ?? [])
+        Task {
+            defer {
+                syncing = false
+                if queuedSync { queuedSync = false; syncSaved() }
+            }
+            do {
+                let result = try await Task.detached(priority:.utility) {
+                    var work = snapshot
+                    try work.run()
+                    return work
+                }.value
+                guard data.syncFolder == key else { return }
+                var seen = result.deleted.union(data.removedRecords ?? [])
+                data.removedRecords = seen
+                data.syncFolder = result.bookmark
+                data.saved = ((data.saved ?? [])+result.records).filter { seen.insert($0.id).inserted }.sorted { $0.date > $1.date }
+                persist()
+                syncStatus = storageError ? "Could not save locally.":"Synced "+Date().formatted()
+            } catch { syncStatus = "Sync incomplete. Check folder access and try again." }
+        }
     }
 }
 

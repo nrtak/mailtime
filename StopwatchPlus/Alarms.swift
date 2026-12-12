@@ -12,6 +12,7 @@ struct Wake: Identifiable, Codable {
     var snooze:Int?
     var sleepMinutes:Int?
     var sound:Tone?
+    var gradual:Bool?
     func next(_ now:Date, calendar:Calendar = .current) -> Date? {
         guard enabled else { return nil }
         var date = now
@@ -82,10 +83,11 @@ extension Store {
                     AlarmPresentation.Alert(title:title,secondaryButton:AlarmButton(text:"Snooze",textColor:.white,systemImageName:"zzz"),secondaryButtonBehavior:.countdown)
                 let attributes = AlarmAttributes(presentation:AlarmPresentation(alert:alert),
                                                  metadata:WakeMetadata(),tintColor:orange)
+                let filename = item.gradual == true ? try AlertFiles.sunrise():item.sound.map { $0.rawValue+".wav" }
                 let config = AlarmManager.AlarmConfiguration<WakeMetadata>(
                     countdownDuration:delay > 0 ? .init(preAlert:nil,postAlert:Double(delay*60)):nil,
                     schedule:item.schedule,attributes:attributes,
-                    sound:item.sound.map { .named($0.rawValue+".wav") } ?? .default)
+                    sound:filename.map { .named($0) } ?? .default)
                 _ = try await manager.schedule(id:item.id,configuration:config)
             } else if manager.authorizationState == .authorized {
                 if try manager.alarms.contains(where:{$0.id == item.id}) {
@@ -173,9 +175,12 @@ struct AlarmEditor:View {
                     Toggle("Enabled",isOn:$draft.enabled)
                 }
                 Section("Wake up") {
+                    Toggle("Gradual wake melody",isOn:Binding(get:{draft.gradual == true},set:{draft.gradual = $0}))
+                    if draft.gradual != true {
                     Picker("Sound",selection:$draft.sound) {
                         Text("System").tag(Optional<Tone>.none)
                         ForEach([Tone.bell,.pulse,.chime],id:\.self) { tone in Text(tone.rawValue).tag(Optional(tone)) }
+                    }
                     }
                     Stepper((draft.snooze ?? 0) == 0 ? "Snooze off":"Snooze · \(draft.snooze ?? 0) min",
                             value:Binding(get:{draft.snooze ?? 0},set:{draft.snooze = $0}),in:0...30)

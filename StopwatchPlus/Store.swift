@@ -2,6 +2,7 @@ import SwiftUI
 import UserNotifications
 import AVFoundation
 import UIKit
+import WatchConnectivity
 
 final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Alerts()
@@ -43,9 +44,10 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 let c = UNMutableNotificationContent()
                 c.title = s.name
                 c.body = line
-                if s.talk { c.userInfo = ["speak":true] }
+                if let buzz = s.buzz { c.userInfo["buzz"] = buzz }
+                if s.talk { c.userInfo["speak"] = true }
                 if s.tone != .silent {
-                    c.sound = UNNotificationSound(named:UNNotificationSoundName(rawValue:s.tone.rawValue+".wav"))
+                    c.sound = UNNotificationSound(named:UNNotificationSoundName(rawValue:s.soundFile ?? (s.tone.rawValue+".wav")))
                 }
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval:max(0.1,date.timeIntervalSinceNow),repeats:false)
                 let request = UNNotificationRequest(identifier:"tick.\(s.id).\(n)",content:c,trigger:trigger)
@@ -58,6 +60,17 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let c = notification.request.content
+        if let style = c.userInfo["buzz"] as? String {
+            DispatchQueue.main.async {
+                guard Store.shared.data.haptics else { return }
+                UIImpactFeedbackGenerator(style:style == "Strong" ? .heavy:.light).impactOccurred()
+                if style == "Double" {
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.22) {
+                        UIImpactFeedbackGenerator(style:.medium).impactOccurred()
+                    }
+                }
+            }
+        }
         if c.userInfo["speak"] as? Bool == true {
             let text = c.title + ". " + c.body
             DispatchQueue.main.async { self.voice.speak(AVSpeechUtterance(string:text)) }
@@ -71,6 +84,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     var liveTask: Task<Void,Never>?
     @Published var liveWarning:String?
     private var waitingIDs = Set<UUID>()
+    @Published var syncStatus = ""
+    @Published var syncing = false
+    var queuedSync = false
     @Published var expanded:DisplayTarget?
     @Published var data = Ledger() {
         didSet { Look.current = Look(data.theme,data.accent) }
@@ -83,6 +99,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private let file = URL.applicationSupportDirectory.appending(path:"stopwatch-plus.json")
     private var blocked = false
     init() {
+        WatchLink.shared.start()
         defer { Look.current = Look(data.theme,data.accent) }
         UNUserNotificationCenter.current().delegate = Alerts.shared
         if FileManager.default.fileExists(atPath:file.path) {
@@ -151,3 +168,36 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         save(s)
     }
 }
+
+
+final class WatchLink:NSObject,WCSessionDelegate {
+    static let shared = WatchLink()
+    func start() {
+        guard WCSession.isSupported() else { return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+    func session(_ session:WCSession,activationDidCompleteWith activationState:WCSessionActivationState,error:Error?) {}
+    func sessionDidBecomeInactive(_ session:WCSession) {}
+    func sessionDidDeactivate(_ session:WCSession) { session.activate() }
+    func session(_ session:WCSession,didReceiveMessage message:[String:Any],replyHandler:@escaping ([String:Any])->Void) {
+        Task { @MainActor in
+            let store = Store.shared
+            let command = message["command"] as? String
+            if command == "quick", let n = message["minutes"] as? Int, [0,5,15].contains(n) {
+                _ = try? await QuickRun(n).perform()
+            } else if let id = message["id"] as? String, let action = command, ["resume","pause","lap","minute"].contains(action),
+                      let uuid = UUID(uuidString:id) {
+                _ = try? await SessionControl(uuid,action).perform()
+            }
+            let now = Date()
+            let active = store.data.sessions.filter { $0.started && !$0.done(now) && !$0.waiting(now) && $0.deadline == nil }
+            let rows:[[String:Any]] = active.prefix(32).map { s in
+                ["id":s.id.uuidString,"name":String(s.name.prefix(40)),"running":s.active,"watch":s.stopwatch,
+                 "seconds":s.stopwatch ? s.elapsed(now):s.total-s.elapsed(now),"stamp":now]
+            }
+            replyHandler(["rows":rows,"warning":store.alertMessage ?? ""])
+        }
+    }
+}
+

@@ -1,10 +1,14 @@
 import SwiftUI
 import UIKit
+import AVFoundation
+import UniformTypeIdentifiers
 
 struct Editor: View {
     @Environment(\.dismiss) var dismiss
     @State var draft: Session
     var commit:(Session)->Void
+    @State private var chooseAudio = false
+    @State private var audioError = false
     @State private var event = false
     @State private var target = Date().addingTimeInterval(3600)
     var valid:Bool {
@@ -82,6 +86,16 @@ struct Editor: View {
                         Picker("Sound",selection:$draft.tone) {
                             ForEach(Tone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                         }
+                        if draft.tone != .silent {
+                            if draft.soundFile != nil {
+                                Button("Remove custom sound") { draft.soundFile = nil }
+                            } else {
+                                Button("Choose custom sound…") { chooseAudio = true }
+                            }
+                        }
+                        Picker("Vibration while open",selection:Binding(get:{draft.buzz ?? "Off"},set:{draft.buzz = $0 == "Off" ? nil:$0})) {
+                            ForEach(["Off","Light","Strong","Double"],id:\.self) { Text($0) }
+                        }
                         Toggle("Halfway reminder",isOn:$draft.halfway)
                         Toggle("Speak alerts while open",isOn:$draft.talk)
                     } footer: {
@@ -89,6 +103,12 @@ struct Editor: View {
                     }
                 }
             }
+            .fileImporter(isPresented:$chooseAudio,allowedContentTypes:[.wav]) { result in
+                guard case .success(let source) = result else { return }
+                do { draft.soundFile = try AlertFiles.install(source) }
+                catch { audioError = true }
+            }
+            .alert("Choose a PCM WAV under 30 seconds and 8 MB.",isPresented:$audioError) { Button("OK") {} }
             .navigationTitle(draft.stopwatch ? "Stopwatch":"Timer").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
@@ -225,9 +245,59 @@ struct Preferences: View {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 }
-                Text("Stopwatch Plus 0.2.1 · Your sessions and up to 300 recent runs are stored on this device.").font(.footnote)
+                SyncSettings()
+                Text("Stopwatch Plus · Up to 300 automatic history entries stay on this device.").font(.footnote)
             }.navigationTitle("Settings").onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }
     }
 }
+
+
+enum AlertFiles {
+    static func folder() throws -> URL {
+        let folder = URL.libraryDirectory.appendingPathComponent("Sounds")
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        return folder
+    }
+    static func install(_ source:URL) throws -> String {
+        guard source.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
+        defer { source.stopAccessingSecurityScopedResource() }
+        let file = try AVAudioFile(forReading:source)
+        guard file.length > 0, Double(file.length)/file.fileFormat.sampleRate < 30,
+              file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatLinearPCM,
+              (try source.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max) < 8_000_000
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let name = UUID().uuidString+".wav"
+        try FileManager.default.copyItem(at:source,to:folder().appendingPathComponent(name))
+        return name
+    }
+    static func sunrise() throws -> String {
+        let name = "Sunrise.wav"
+        let url = try folder().appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath:url.path) { return name }
+        let rate = 16000
+        let n = rate*18
+        var bytes = Data("RIFF".utf8)
+        func word<T:FixedWidthInteger>(_ value:T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of:&little) { bytes.append(contentsOf:$0) }
+        }
+        word(UInt32(36+n*2))
+        bytes.append(Data("WAVEfmt ".utf8))
+        word(UInt32(16)); word(UInt16(1)); word(UInt16(1))
+        word(UInt32(rate)); word(UInt32(rate*2)); word(UInt16(2)); word(UInt16(16))
+        bytes.append(Data("data".utf8)); word(UInt32(n*2))
+        let notes = [523.25,659.25,783.99,659.25]
+        for i in 0..<n {
+            let time = Double(i)/Double(rate)
+            let local = time.truncatingRemainder(dividingBy:0.75)
+            let envelope = min(1,local*30,(0.75-local)*25)*exp(-3*local)
+            let carrier = sin(2*Double.pi*notes[Int(time/0.75)%4]*local)
+            word(Int16((3000+time*1400)*envelope*carrier))
+        }
+        try bytes.write(to:url,options:.atomic)
+        return name
+    }
+}
+

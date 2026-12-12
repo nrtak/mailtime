@@ -29,6 +29,8 @@ public struct Session: Codable, Identifiable {
     public var folder = ""
     public var tint = 0
     public var tone = Tone.chime
+    var soundFile:String?
+    var buzz:String?
     public var talk = false
     public var halfway = false
     public var overtime = false
@@ -78,7 +80,7 @@ public struct Session: Codable, Identifiable {
     public var best: Double? { splits.map(\.duration).min() }
     public mutating func toggle(_ now: Date) {
         guard deadline == nil, !waiting(now), !done(now) else { return }
-        if active { bank = elapsed(now); anchor = nil } else { anchor = now }
+        if active { bank = elapsed(now); anchor = nil; cohort = nil } else { anchor = now }
     }
     public mutating func lap(_ now: Date) {
         guard stopwatch, active, lapTime(now) > 0 else { return }
@@ -113,6 +115,7 @@ public struct Session: Codable, Identifiable {
         guard p.index < count else { return }
         let change = skip ? -p.left : max(min(0,1-p.left),amount)
         adjustments[p.index,default:0] += change
+        if !skip || budget != true { cohort = nil }
         if skip && budget == true && p.index+1 < count {
             let extra = p.left / Double(count-p.index-1)
             for i in (p.index+1)..<count { adjustments[i,default:0] += extra }
@@ -179,6 +182,8 @@ public struct Ledger: Codable {
     public var counters = [Tally("Reps"),Tally("Glasses of water")]
     public var cities = ["Asia/Tokyo","Europe/London","America/New_York"]
     public var history: [Record] = []
+    var syncFolder:Data?
+    var removedRecords:Set<UUID>?
     var groups:[TimerGroup]?
     var theme:String?
     var face:String?

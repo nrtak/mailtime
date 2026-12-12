@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 BUNDLE = "com.zenmail.emailclient"
-NAME = "Stopwatch Plus"
+NAME = "Calico Clock"
 
 
 def encode(value):
@@ -67,17 +67,17 @@ def rename(key, app):
     rows = api(key, "appInfos/" + infos[0]["id"] + "/appInfoLocalizations", {"limit": 100})
     primary = app["attributes"]["primaryLocale"]
     chosen = [r for r in rows if r["attributes"]["locale"] == primary]
-    if len(chosen) != 1 or chosen[0]["attributes"]["name"] not in ("Kira Mail", NAME):
+    if len(chosen) != 1 or chosen[0]["attributes"]["name"] not in ("Kira Mail", "Stopwatch Plus", NAME):
         raise RuntimeError("Unrecognized existing localized name. No change made.")
     for row in rows:
-        if row["attributes"]["name"] != "Kira Mail":
+        if row["attributes"]["name"] not in ("Kira Mail", "Stopwatch Plus"):
             continue
         route = "appInfoLocalizations/" + row["id"]
         api(key, route, patch={"data": {"type": "appInfoLocalizations", "id": row["id"],
                                         "attributes": {"name": NAME}}})
         if api(key, route)["attributes"]["name"] != NAME:
             raise RuntimeError("Could not verify the localized app name.")
-    print("App Store Connect name verified: Stopwatch Plus", flush=True)
+    print("App Store Connect name verified: Calico Clock", flush=True)
 
 
 def main(key, build):
@@ -85,6 +85,9 @@ def main(key, build):
     if len(apps) != 1 or apps[0]["attributes"]["bundleId"] != BUNDLE:
         raise RuntimeError("Cannot verify the existing app record.")
     app = apps[0]
+    if build == "--name-only":
+        rename(key, app)
+        return
     problem = None
     try:
         rename(key, app)
@@ -96,7 +99,7 @@ def main(key, build):
                                   "filter[preReleaseVersion.version]": "0.2.1"})
         state = rows[0]["attributes"]["processingState"] if len(rows) == 1 else "PENDING"
         if attempt % 4 == 0 or state not in ("PENDING", "PROCESSING"):
-            print("Stopwatch Plus 0.2.1 build", build, "processing state:", state, flush=True)
+            print("Calico Clock 0.2.1 build", build, "processing state:", state, flush=True)
         if state == "VALID":
             if problem:
                 sys.exit("Upload processed, but the name was not verified. " + problem)

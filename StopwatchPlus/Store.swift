@@ -37,7 +37,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 return
             }
             let queue = finals.sorted { $0.2 < $1.2 } + extra.sorted { $0.2 < $1.2 }
-            status(queue.count > 60 ? "Only 60 alerts scheduled. Reopen Stopwatch Plus to load later steps." : nil)
+            status(queue.count > 60 ? "Only 60 alerts scheduled. Reopen Calico Clock to load later steps." : nil)
             for (n,item) in queue.prefix(60).enumerated() {
                 guard token == generation else { return }
                 let (s,line,date) = item

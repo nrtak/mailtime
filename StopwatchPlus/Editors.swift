@@ -246,7 +246,7 @@ struct Preferences: View {
                 }
                 }
                 SyncSettings()
-                Text("Stopwatch Plus · Up to 300 automatic history entries stay on this device.").font(.footnote)
+                Text("Calico Clock · Up to 300 automatic history entries stay on this device.").font(.footnote)
             }.navigationTitle("Settings").onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }

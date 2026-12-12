@@ -1,4 +1,6 @@
-# Stopwatch Plus
+# Calico Clock
+
+[Download the Calico Clock preview](Preview/Calico-Clock-Preview.html) to try the earlier layout in a browser.
 
 A native SwiftUI clock, stopwatch, timer and counter app for iPhone. Open StopwatchPlus.xcodeproj with Xcode 27. Choose the StopwatchPlus scheme and an iOS 27 iPhone simulator. Run tests with Product → Test.
 

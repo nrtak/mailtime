@@ -49,7 +49,7 @@ extension Store {
         guard !alarmBusy, let stored = data.alarms, !stored.isEmpty else { return }
         let manager = AlarmManager.shared
         guard manager.authorizationState == .authorized else {
-            alarmMessage = "Alarms need permission. Check Stopwatch Plus in iOS Settings."
+            alarmMessage = "Alarms need permission. Check Calico Clock in iOS Settings."
             return
         }
         do {
@@ -74,7 +74,7 @@ extension Store {
             if !delete && item.enabled {
                 let authorization = try await manager.requestAuthorization()
                 guard authorization == .authorized else {
-                    alarmMessage = "Allow alarms for Stopwatch Plus in iOS Settings to turn this alarm on."
+                    alarmMessage = "Allow alarms for Calico Clock in iOS Settings to turn this alarm on."
                     return false
                 }
                 let title: LocalizedStringResource = "\(item.name)"

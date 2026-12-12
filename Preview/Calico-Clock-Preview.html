@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101b2d"><title>Stopwatch Plus</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101b2d"><title>Calico Clock</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{color-scheme:dark;--sea:#70f3d5;--dim:#a1aec5;--line:#cedfff1c;--orange:#ffb670;--panel:#d6e4ff0c}
@@ -97,7 +97,7 @@ label{color:var(--ink)}.hero{padding:21px 19px 18px;border-radius:var(--curve);b
 @media(max-width:520px){#app{border-radius:0}}
 @media(max-width:355px){main{padding-left:14px;padding-right:14px}h1{font-size:36px}.hero{padding:16px}.heroName{font-size:17px}.entry{padding-left:9px}.entry .flex{gap:7px}.entry strong{font-size:14px}.badge{width:33px;height:33px}.entry .run{width:34px;height:34px}.entry .mini{min-width:28px}.entry small{font-size:11px}.heroTime{font-size:44px}}
 .wide{width:100%}.left{text-align:left;justify-content:flex-start}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.hero>.wide{padding:14px;min-height:45px}.sheet .card{overflow-wrap:anywhere}.sheet .card .mini{color:var(--sea)}.mini.mint{color:var(--sea)}.join{background:var(--muted-bg);color:var(--sea);height:46px;border-radius:15px}nav button{min-width:0;font-size:10px}.bookmark{margin-left:auto}@media(max-width:360px){footer{padding-left:4px;padding-right:4px}nav button{font-size:9px}.brand{font-size:16px}.circle{width:38px;height:38px}}</style></head>
-<body><div id="app"><main><div class="row between"><div class="brand"><span class="mark"><i></i><i></i><i></i></span>Stopwatch Plus</div><button class="circle bookmark" data-a="saved" aria-label="Saved sessions"></button><button class="circle" data-a="menu" aria-label="History, settings and alerts"></button></div><header><h1></h1><button class="circle" data-a="add" aria-label="Add"></button></header><div id="ring" hidden><div class="card row"><span class="flex cut"></span><button class="pill on" data-a="silence">Dismiss</button></div></div><div id="undo"></div><section id="view"></section></main>
+<body><div id="app"><main><div class="row between"><div class="brand"><span class="mark"><i></i><i></i><i></i></span>Calico Clock</div><button class="circle bookmark" data-a="saved" aria-label="Saved sessions"></button><button class="circle" data-a="menu" aria-label="History, settings and alerts"></button></div><header><h1></h1><button class="circle" data-a="add" aria-label="Add"></button></header><div id="ring" hidden><div class="card row"><span class="flex cut"></span><button class="pill on" data-a="silence">Dismiss</button></div></div><div id="undo"></div><section id="view"></section></main>
 <footer><div id="live" class="strip"></div><nav></nav></footer><div id="overlay"></div></div>
 <script>
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), now=()=>Date.now()/1000, uid=()=>Math.random().toString(36).slice(2), pad=n=>String(n).padStart(2,'0');
@@ -280,7 +280,7 @@ let a=b.dataset.a,id=b.dataset.id,s=find(id),c=d.counters.find(x=>x.id===id),t=n
 const item=(k,name,i='')=>btn(k,name,'item',i);
 switch(a){
 case 'close':return closeModal();
-case 'menu':return modal('Stopwatch Plus',item('saved',icon('bookmark')+'Saved sessions')+item('history',icon('reset')+'History')+item('prefs',icon('tune')+'Settings')+'<p class="muted gap">Interactive preview · 0.2.1</p><p class="muted gap">Lock Screen and Dynamic Island controls require an iOS build with the Live Activity extension.</p><p class="muted gap">Keep this page open for alerts. Sessions are stored in this browser when local storage is available.</p>');
+case 'menu':return modal('Calico Clock',item('saved',icon('bookmark')+'Saved sessions')+item('history',icon('reset')+'History')+item('prefs',icon('tune')+'Settings')+'<p class="muted gap">Interactive preview · 0.2.1</p><p class="muted gap">Lock Screen and Dynamic Island controls require an iOS build with the Live Activity extension.</p><p class="muted gap">Keep this page open for alerts. Sessions are stored in this browser when local storage is available.</p>');
 case 'keep':return record(s);
 case 'saved':return savedList();
 case 'eraseSaved':return modal('Delete this saved session?',item('confirmErase','Delete',id));

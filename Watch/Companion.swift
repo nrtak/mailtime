@@ -32,7 +32,7 @@ import SwiftUI
                     Button("Start stopwatch") { link.send("quick",minutes:0) }.tint(.orange)
                     ForEach([5,15],id:\.self) { n in Button("\(n) minutes") { link.send("quick",minutes:n) } }
                     Button("Refresh") { link.send("refresh") }
-                }.disabled(link.busy).navigationTitle("Stopwatch Plus")
+                }.disabled(link.busy).navigationTitle("Calico Clock")
             }.task(id:phase) {
                 guard phase == .active else { return }
                 link.send("refresh")

@@ -1,4 +1,4 @@
-"""Use the existing app signing certificate for the Stopwatch Plus Live extension."""
+"""Use the existing app signing certificate for the Calico Clock Live extension."""
 import base64
 import hashlib
 import os
@@ -10,7 +10,7 @@ import uuid
 from app_record import api, BUNDLE
 
 EXTENSION = BUNDLE + ".live"
-NAME = "Stopwatch Plus Live"
+NAME = "Calico Clock Live"
 
 
 def ensure(key, output):

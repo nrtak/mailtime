@@ -216,7 +216,7 @@ struct Insights:View {
     func export(_ items:[Record],pdf:Bool) {
         file = nil
         do {
-            let path = FileManager.default.temporaryDirectory.appendingPathComponent("Stopwatch-\(UUID().uuidString)."+(pdf ? "pdf":"csv"))
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("Calico-Clock-\(UUID().uuidString)."+(pdf ? "pdf":"csv"))
             if pdf {
                 let renderer = UIGraphicsPDFRenderer(bounds:CGRect(x:0,y:0,width:612,height:792))
                 try renderer.writePDF(to:path) { ctx in
@@ -227,7 +227,7 @@ struct Insights:View {
                             repeat {
                                 if y > 738 {
                                     ctx.beginPage()
-                                    ("Stopwatch Plus   /   Saved sessions" as NSString).draw(at:CGPoint(x:38,y:34),withAttributes:[.font:UIFont.boldSystemFont(ofSize:17)])
+                                    ("Calico Clock   /   Saved sessions" as NSString).draw(at:CGPoint(x:38,y:34),withAttributes:[.font:UIFont.boldSystemFont(ofSize:17)])
                                     y = 72
                                 }
                                 let part = String(tail.prefix(44))
@@ -306,7 +306,9 @@ private struct RecordSync {
         guard base.startAccessingSecurityScopedResource() else { throw CocoaError(.fileReadNoPermission) }
         defer { base.stopAccessingSecurityScopedResource() }
         if stale { bookmark = try base.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil) }
-        let dir = base.appendingPathComponent("Stopwatch Plus",isDirectory:true)
+        // Reuse existing sync folders so previous installations keep sharing records.
+        let legacy = base.appendingPathComponent("Stopwatch Plus",isDirectory:true)
+        let dir = FileManager.default.fileExists(atPath:legacy.path) ? legacy:base.appendingPathComponent("Calico Clock",isDirectory:true)
         let fm = FileManager.default
         try fm.createDirectory(at:dir,withIntermediateDirectories:true)
         let paths = try fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil)

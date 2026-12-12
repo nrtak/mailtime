@@ -51,6 +51,61 @@ jobs:
           else
             echo "::warning::Watch simulator SDK unavailable. Verify PlusWatch separately."
           fi
+  rename:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && startsWith(github.event.head_commit.message, '[name-only] ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and update the existing Apple app name without uploading
+        shell: bash
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/asc.XXXXXX")
+          trap 'rm -f "$signing_dir/AuthKey.p8"; rmdir "$signing_dir"' EXIT
+          key="$signing_dir/AuthKey.p8"
+          python3 - "$key" <<'PY'
+          import base64
+          import binascii
+          import os
+          import sys
+          from pathlib import Path
+
+          value = os.environ["ASC_PRIVATE_KEY"].strip().lstrip("\ufeff").strip()
+          if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+              value = value[1:-1].strip()
+          value = value.replace("\\r\\n", "\n").replace("\\n", "\n").strip()
+          begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+          if value.lower().endswith(".p8"):
+              sys.exit("The private-key secret contains a filename. Save the text inside the Apple .p8 file as its value.")
+          if not value.startswith(begin):
+              try:
+                  decoded = base64.b64decode("".join(value.split()), validate=True).decode("ascii").strip()
+                  if decoded.startswith(begin):
+                      value = decoded
+              except (ValueError, binascii.Error):
+                  pass
+          if not (value.startswith(begin) and value.endswith(end)):
+              sys.exit("The private-key secret is missing its Apple PEM header or footer. Copy both boundary lines and all the text between them.")
+          payload = "".join(value[len(begin):-len(end)].split())
+          if not payload:
+              sys.exit("The private-key secret has an empty key body.")
+          try:
+              base64.b64decode(payload, validate=True)
+          except (ValueError, binascii.Error):
+              sys.exit("The private-key secret contains an incomplete or invalid base64 key body.")
+          lines = [payload[i:i + 64] for i in range(0, len(payload), 64)]
+          Path(sys.argv[1]).write_text("\n".join([begin, *lines, end, ""]), encoding="ascii")
+          PY
+          unset ASC_PRIVATE_KEY
+          python3 .github/scripts/app_record.py "$key" --name-only
   upload:
     needs: test
     if: >-
@@ -142,7 +197,7 @@ jobs:
           archive_signing=(CODE_SIGNING_ALLOWED=NO)
           export PROFILE_UUID=""
           if [[ -n "$IOS_DISTRIBUTION_P12_BASE64$IOS_DISTRIBUTION_P12_PASSWORD$IOS_PROFILE_BASE64" ]]; then
-            : "${IOS_DISTRIBUTION_P12_BASE64:?Missing distribution certificate}" "${IOS_PROFILE_BASE64:?Missing Stopwatch Plus distribution profile}"
+            : "${IOS_DISTRIBUTION_P12_BASE64:?Missing distribution certificate}" "${IOS_PROFILE_BASE64:?Missing Calico Clock distribution profile}"
             printf '%s' "$IOS_PROFILE_BASE64" | base64 --decode > "$signing_dir/profile.mobileprovision"
             printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$signing_dir/distribution.p12"
             unset IOS_DISTRIBUTION_P12_BASE64 IOS_PROFILE_BASE64
@@ -156,11 +211,11 @@ jobs:
               entitlements.get("application-identifier") == prefix + ".com.zenmail.emailclient"
               for prefix in profile["ApplicationIdentifierPrefix"]
           ):
-              sys.exit("The profile must belong to this team and the Stopwatch Plus bundle ID.")
+              sys.exit("The profile must belong to this team and the Calico Clock bundle ID.")
           if entitlements.get("get-task-allow") or "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices"):
-              sys.exit("Stopwatch Plus requires an App Store Connect distribution profile.")
+              sys.exit("Calico Clock requires an App Store Connect distribution profile.")
           if profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
-              sys.exit("The Stopwatch Plus distribution profile has expired.")
+              sys.exit("The Calico Clock distribution profile has expired.")
           uuid.UUID(profile["UUID"])
           print(profile["UUID"])
           PY
@@ -198,7 +253,7 @@ jobs:
                   print(fingerprint)
                   break
           else:
-              sys.exit("The installed signing identity must match a distribution certificate in the Stopwatch Plus profile.")
+              sys.exit("The installed signing identity must match a distribution certificate in the Calico Clock profile.")
           PY
             )
             export SIGNING_CERTIFICATE
@@ -236,7 +291,7 @@ jobs:
           PY
           xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
             -exportPath "$RUNNER_TEMP/export" "${auth[@]}"
-          echo "Stopwatch Plus upload accepted by App Store Connect."
+          echo "Calico Clock upload accepted by App Store Connect."
           if [[ "$GITHUB_EVENT_NAME" == push ]] && git log -1 --format=%s | grep -Fq '[rename-app]'; then
             python3 .github/scripts/app_record.py "$key" "$GITHUB_RUN_NUMBER"
           fi

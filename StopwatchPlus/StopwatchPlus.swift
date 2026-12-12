@@ -289,7 +289,7 @@ struct Brand: View {
                 Capsule().fill(pine).frame(width:4,height:18)
                 Capsule().fill(Color(red:0.82,green:0.37,blue:0.20)).frame(width:4,height:13)
             }.rotationEffect(.degrees(15)).accessibilityHidden(true)
-            Text("Stopwatch Plus").font(.system(size:18,weight:.bold)).tracking(-0.7)
+            Text("Calico Clock").font(.system(size:18,weight:.bold)).tracking(-0.7)
         }
     }
 }

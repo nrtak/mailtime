@@ -1,0 +1,137 @@
+import SwiftUI
+import UserNotifications
+import AVFoundation
+import UIKit
+
+final class Alerts: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Alerts()
+    private let voice = AVSpeechSynthesizer()
+    private let center = UNUserNotificationCenter.current()
+    private var generation = 0
+    private var task: Task<Void,Never>?
+    @MainActor func refresh(_ sessions:[Session], ask:Bool, status:@escaping (String?)->Void) {
+        generation += 1
+        let token = generation
+        task?.cancel()
+        task = Task {
+            if ask {
+                _ = try? await center.requestAuthorization(options:[.alert,.sound])
+            }
+            let permission = await center.notificationSettings()
+            let pending = await center.pendingNotificationRequests()
+            guard token == generation else { return }
+            center.removePendingNotificationRequests(withIdentifiers:pending.map(\.identifier).filter { $0.hasPrefix("tick.") })
+            var finals: [(Session,String,Date)] = []
+            var extra: [(Session,String,Date)] = []
+            let now = Date()
+            for s in sessions {
+                var cues = s.cues(now,limit:61)
+                if let final = cues.popLast() { finals.append((s,final.0,final.1)) }
+                for cue in cues { extra.append((s,cue.0,cue.1)) }
+            }
+            if finals.isEmpty { status(nil); return }
+            guard permission.authorizationStatus == .authorized || permission.authorizationStatus == .provisional else {
+                status("Timer alerts are off. Enable notifications in Settings.")
+                return
+            }
+            let queue = finals.sorted { $0.2 < $1.2 } + extra.sorted { $0.2 < $1.2 }
+            status(queue.count > 60 ? "Only 60 alerts scheduled. Reopen Stopwatch Plus to load later steps." : nil)
+            for (n,item) in queue.prefix(60).enumerated() {
+                guard token == generation else { return }
+                let (s,line,date) = item
+                let c = UNMutableNotificationContent()
+                c.title = s.name
+                c.body = line
+                if s.talk { c.userInfo = ["speak":true] }
+                if s.tone != .silent {
+                    c.sound = UNNotificationSound(named:UNNotificationSoundName(rawValue:s.tone.rawValue+".wav"))
+                }
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval:max(0.1,date.timeIntervalSinceNow),repeats:false)
+                let request = UNNotificationRequest(identifier:"tick.\(s.id).\(n)",content:c,trigger:trigger)
+                do { try await center.add(request) } catch {
+                    if generation == token { status("Some timer alerts could not be scheduled.") }
+                }
+            }
+        }
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let c = notification.request.content
+        if c.userInfo["speak"] as? Bool == true {
+            let text = c.title + ". " + c.body
+            DispatchQueue.main.async { self.voice.speak(AVSpeechUtterance(string:text)) }
+            completionHandler([.banner])
+        } else { completionHandler([.banner,.sound]) }
+    }
+}
+
+@MainActor final class Store: ObservableObject {
+    @Published var data = Ledger()
+    @Published var alertMessage: String?
+    @Published var storageError = false
+    @Published var undoState: (Session,UUID?)?
+    private let file = URL.applicationSupportDirectory.appending(path:"stopwatch-plus.json")
+    private var blocked = false
+    init() {
+        UNUserNotificationCenter.current().delegate = Alerts.shared
+        if FileManager.default.fileExists(atPath:file.path) {
+            do { data = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:file)) }
+            catch { blocked = true; storageError = true }
+        }
+    }
+    func pulse() {
+        if data.haptics { UIImpactFeedbackGenerator(style:.light).impactOccurred() }
+    }
+    func persist() {
+        guard !blocked else { return }
+        do {
+            try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try JSONEncoder().encode(data).write(to:file,options:.atomic)
+            storageError = false
+        } catch { storageError = true }
+    }
+    func refresh(ask:Bool = false) {
+        Alerts.shared.refresh(data.sessions,ask:ask) { [weak self] in self?.alertMessage = $0 }
+    }
+    func reconcile() {
+        if data.sessions.contains(where:{ !$0.recorded && $0.started && $0.done(Date()) }) {
+            data.reconcile(Date())
+            persist()
+        }
+    }
+    func save(_ s: Session) {
+        if let i = data.sessions.firstIndex(where:{$0.id == s.id}) { data.sessions[i] = s }
+        else { data.sessions.append(s) }
+        if undoState?.0.id == s.id { undoState = nil }
+        pulse()
+        persist()
+        if !s.stopwatch { refresh(ask:s.active && !s.done(Date())) }
+    }
+    func change(_ s: Session, _ edit:(inout Session)->Void) {
+        guard var fresh = data.sessions.first(where:{$0.id == s.id}) else { return }
+        edit(&fresh)
+        save(fresh)
+    }
+    func reset(_ session: Session, delete:Bool = false, restart:Bool = false) {
+        guard let i = data.sessions.firstIndex(where:{$0.id == session.id}) else { return }
+        let s = data.sessions[i]
+        let before = data.history.first?.id
+        data.archive(s,at:Date())
+        let record = data.history.first?.id
+        undoState = (s,before == record ? nil:record)
+        if delete || s.deadline != nil { data.sessions.remove(at:i) }
+        else {
+            data.sessions[i].reset()
+            if restart { data.sessions[i].toggle(Date()) }
+        }
+        pulse()
+        persist()
+        if !s.stopwatch { refresh(ask:restart) }
+    }
+    func restore() {
+        guard let (s,id) = undoState else { return }
+        if let id { data.history.removeAll { $0.id == id } }
+        undoState = nil
+        save(s)
+    }
+}

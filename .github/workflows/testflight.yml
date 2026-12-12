@@ -36,7 +36,7 @@ jobs:
                     for d in rows if d.get("isAvailable") and d["name"].startswith("iPhone")]
           if not phones: sys.exit("The runner needs an available iOS 27 iPhone simulator.")
           print(next((d for d in phones if d["name"] == "iPhone 16"), phones[0])["udid"])')
-          xcodebuild test -project EmailClient.xcodeproj -scheme EmailClient \
+          xcodebuild test -project StopwatchPlus.xcodeproj -scheme StopwatchPlus \
             -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
   upload:
     needs: test
@@ -53,7 +53,6 @@ jobs:
       - name: Sign and upload to App Store Connect
         shell: bash
         env:
-          MICROSOFT_CLIENT_ID: ${{ vars.MAIL_MICROSOFT_CLIENT_ID }}
           TEAM_ID: ${{ vars.APPLE_TEAM_ID || 'R3233N87DC' }}
           KEY_ID: ${{ secrets.ASC_KEY_ID || secrets.APP_STORE_CONNECT_KEY_ID }}
           ISSUER_ID: ${{ secrets.ASC_ISSUER_ID || secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -67,7 +66,7 @@ jobs:
           : "${KEY_ID:?Missing API key ID}" "${ISSUER_ID:?Missing issuer}" "${ASC_PRIVATE_KEY:?Missing signing API key}"
           umask 077
           signing_dir=$(mktemp -d "$RUNNER_TEMP/asc.XXXXXX")
-          keychain="$signing_dir/kira.keychain-db"
+          keychain="$signing_dir/stopwatch.keychain-db"
           profile_copy=""
           original_keychains=()
           cleanup() {
@@ -125,7 +124,7 @@ jobs:
           archive_signing=(CODE_SIGNING_ALLOWED=NO)
           export PROFILE_UUID=""
           if [[ -n "$IOS_DISTRIBUTION_P12_BASE64$IOS_DISTRIBUTION_P12_PASSWORD$IOS_PROFILE_BASE64" ]]; then
-            : "${IOS_DISTRIBUTION_P12_BASE64:?Missing distribution certificate}" "${IOS_PROFILE_BASE64:?Missing Kira Mail distribution profile}"
+            : "${IOS_DISTRIBUTION_P12_BASE64:?Missing distribution certificate}" "${IOS_PROFILE_BASE64:?Missing Stopwatch Plus distribution profile}"
             printf '%s' "$IOS_PROFILE_BASE64" | base64 --decode > "$signing_dir/profile.mobileprovision"
             printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$signing_dir/distribution.p12"
             unset IOS_DISTRIBUTION_P12_BASE64 IOS_PROFILE_BASE64
@@ -139,11 +138,11 @@ jobs:
               entitlements.get("application-identifier") == prefix + ".com.zenmail.emailclient"
               for prefix in profile["ApplicationIdentifierPrefix"]
           ):
-              sys.exit("The profile must belong to this team and the Kira Mail bundle ID.")
+              sys.exit("The profile must belong to this team and the Stopwatch Plus bundle ID.")
           if entitlements.get("get-task-allow") or "ProvisionedDevices" in profile or profile.get("ProvisionsAllDevices"):
-              sys.exit("Kira Mail requires an App Store Connect distribution profile.")
+              sys.exit("Stopwatch Plus requires an App Store Connect distribution profile.")
           if profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
-              sys.exit("The Kira Mail distribution profile has expired.")
+              sys.exit("The Stopwatch Plus distribution profile has expired.")
           uuid.UUID(profile["UUID"])
           print(profile["UUID"])
           PY
@@ -181,15 +180,15 @@ jobs:
                   print(fingerprint)
                   break
           else:
-              sys.exit("The installed signing identity must match a distribution certificate in the Kira Mail profile.")
+              sys.exit("The installed signing identity must match a distribution certificate in the Stopwatch Plus profile.")
           PY
             )
             export SIGNING_CERTIFICATE
             archive_signing=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$SIGNING_CERTIFICATE" "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_NAME")
           fi
-          archive="$RUNNER_TEMP/EmailClient.xcarchive"
-          xcodebuild archive -project EmailClient.xcodeproj -scheme EmailClient -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath "$archive" "${archive_signing[@]}" "MAIL_MICROSOFT_CLIENT_ID=$MICROSOFT_CLIENT_ID" \
+          archive="$RUNNER_TEMP/StopwatchPlus.xcarchive"
+          xcodebuild archive -project StopwatchPlus.xcodeproj -scheme StopwatchPlus -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" "${archive_signing[@]}" \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
           options="$signing_dir/export.plist"
@@ -206,3 +205,7 @@ jobs:
           PY
           xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
             -exportPath "$RUNNER_TEMP/export" "${auth[@]}"
+          echo "Stopwatch Plus upload accepted by App Store Connect."
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && git log -1 --format=%s | grep -Fq '[rename-app]'; then
+            python3 .github/scripts/app_record.py "$key" "$GITHUB_RUN_NUMBER"
+          fi

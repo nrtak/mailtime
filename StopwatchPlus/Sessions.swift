@@ -37,7 +37,7 @@ struct Watches: View {
                         Text(s.active ? "LAP \(s.splits.count+1)" : s.started ? "PAUSED" : "READY")
                             .font(.caption.bold()).tracking(2).foregroundStyle(sea)
                         let value = display(elapsed,fractions:true)
-                        (Text(String(value.dropLast(3))) + Text(String(value.suffix(3))).foregroundColor(sea))
+                        Text("\(String(value.dropLast(3)))\(Text(String(value.suffix(3))).foregroundColor(sea))")
                             .digits(52).frame(maxWidth:236)
                         if let best = fastest {
                             Text("Lap "+display(lap,fractions:true)).digits(17).foregroundStyle(lap > best ? .orange:dim)
@@ -53,6 +53,7 @@ struct Watches: View {
                     store.change(s) { $0.toggle(Date()) }
                 }
             }
+            if s.started { SaveButton(session:s,sheet:$sheet) }
             HStack {
                 Text("Laps").font(.title3.bold())
                 if let best = fastest {

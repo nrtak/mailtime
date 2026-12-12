@@ -151,10 +151,16 @@ struct History: View {
     var body: some View {
         NavigationStack {
             List {
+                Text("Automatic history is separate from Saved sessions. Clearing this list keeps your saved copies.").font(.footnote).foregroundStyle(dim)
                 if store.data.history.isEmpty { Text("Completed timers and reset stopwatches appear here when history is on.") }
                 ForEach(store.data.history.sorted { $0.date > $1.date }) { r in
                     VStack(alignment:.leading,spacing:8) {
                         HStack { Text(r.name).bold(); Spacer(); Text(display(r.duration,fractions:!r.splits.isEmpty || r.action == "Stopwatch")).digits(19) }
+                        Button("Save a copy",systemImage:"bookmark") {
+                            store.data.keep(r)
+                            store.persist()
+                            store.pulse()
+                        }.buttonStyle(.borderless)
                         Text(r.action+" · "+r.date.formatted()).font(.caption).foregroundStyle(dim)
                         if !r.splits.isEmpty {
                             DisclosureGroup("Laps (\(r.splits.count))") {
@@ -192,15 +198,21 @@ struct Preferences: View {
                     LabeledContent("Layout",value:"Classic")
                 }
                 Section("Preferences") {
+                Toggle("Live Activities",isOn:Binding(get:{store.data.showLive ?? true},set:{ enabled in
+                    store.data.showLive = enabled
+                    store.persist()
+                    store.syncActivities()
+                }))
+                Text("Show session names and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
                 Toggle("24-hour clock",isOn:$store.data.use24)
                 Toggle("Keep screen awake",isOn:$store.data.stayAwake)
                 Toggle("Haptics",isOn:$store.data.haptics)
-                Toggle("Save history",isOn:$store.data.remember)
+                Toggle("Automatic history",isOn:$store.data.remember)
                 Button("Open iOS settings") {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 }
-                Text("Stopwatch Plus 0.2 · Your sessions and up to 300 recent runs are stored on this device.").font(.footnote)
+                Text("Stopwatch Plus 0.2.1 · Your sessions and up to 300 recent runs are stored on this device.").font(.footnote)
             }.navigationTitle("Settings").onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }

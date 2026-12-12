@@ -9,6 +9,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
     private var generation = 0
     private var task: Task<Void,Never>?
+    @MainActor func finishScheduling() async { await task?.value }
     @MainActor func refresh(_ sessions:[Session], ask:Bool, status:@escaping (String?)->Void) {
         generation += 1
         let token = generation
@@ -66,7 +67,13 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 }
 
 @MainActor final class Store: ObservableObject {
+    static let shared = Store()
+    var liveTask: Task<Void,Never>?
+    @Published var liveWarning:String?
+    private var waitingIDs = Set<UUID>()
     @Published var data = Ledger()
+    @Published var alarmBusy = false
+    @Published var alarmMessage: String?
     @Published var alertMessage: String?
     @Published var storageError = false
     @Published var undoState: (Session,UUID?)?
@@ -94,8 +101,11 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         Alerts.shared.refresh(data.sessions,ask:ask) { [weak self] in self?.alertMessage = $0 }
     }
     func reconcile() {
+        let waiting = Set(data.sessions.filter { $0.waiting(Date()) }.map(\.id))
+        if waitingIDs != waiting { waitingIDs = waiting; syncActivities() }
         if data.sessions.contains(where:{ !$0.recorded && $0.started && $0.done(Date()) }) {
             data.reconcile(Date())
+            syncActivities()
             persist()
         }
     }
@@ -105,6 +115,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         if undoState?.0.id == s.id { undoState = nil }
         pulse()
         persist()
+        syncActivities()
         if !s.stopwatch { refresh(ask:s.active && !s.done(Date())) }
     }
     func change(_ s: Session, _ edit:(inout Session)->Void) {
@@ -126,6 +137,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         }
         pulse()
         persist()
+        syncActivities()
         if !s.stopwatch { refresh(ask:restart) }
     }
     func restore() {

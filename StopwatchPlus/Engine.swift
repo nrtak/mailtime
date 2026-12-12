@@ -66,7 +66,7 @@ public struct Session: Codable, Identifiable {
     public func lapTime(_ now: Date) -> Double { max(0,elapsed(now) - (splits.last?.stamp ?? 0)) }
     public var best: Double? { splits.map(\.duration).min() }
     public mutating func toggle(_ now: Date) {
-        guard deadline == nil, !done(now) else { return }
+        guard deadline == nil, !waiting(now), !done(now) else { return }
         if active { bank = elapsed(now); anchor = nil } else { anchor = now }
     }
     public mutating func lap(_ now: Date) {
@@ -96,7 +96,7 @@ public struct Session: Codable, Identifiable {
         return (count,0)
     }
     public mutating func adjust(_ amount: Double, at now: Date, skip: Bool = false) {
-        guard !stopwatch, started, deadline == nil, !done(now) else { return }
+        guard !stopwatch, started, !waiting(now), deadline == nil, !done(now) else { return }
         let p = position(now)
         guard p.index < count else { return }
         let change = skip ? -p.left : max(min(0,1-p.left),amount)
@@ -106,6 +106,7 @@ public struct Session: Codable, Identifiable {
         guard !stopwatch, let origin = anchor, !done(now) else { return [] }
         let start = origin.addingTimeInterval(-bank)
         var events: [(String,Date)] = []
+        if waiting(now) { events.append(("Start now",origin)) }
         var end = 0.0
         for index in 0..<count {
             end += length(index)
@@ -145,6 +146,9 @@ public struct Record: Identifiable, Codable {
     public var duration: Double
     public var action: String
     public var splits: [Split]
+    public var notes: String?
+    public var plan: Double?
+    public var detail: String?
 }
 
 public struct Ledger: Codable {
@@ -157,6 +161,14 @@ public struct Ledger: Codable {
     public var counters = [Tally("Reps"),Tally("Glasses of water")]
     public var cities = ["Asia/Tokyo","Europe/London","America/New_York"]
     public var history: [Record] = []
+    var showLive: Bool?
+    var alarms: [Wake]?
+    var saved: [Record]?
+    mutating func keep(_ entry: Record) {
+        var copy = entry
+        copy.id = UUID()
+        saved = [copy] + (saved ?? [])
+    }
     public var remember = true
     public var use24 = false
     public var stayAwake = false

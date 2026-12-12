@@ -36,7 +36,7 @@ jobs:
                     for d in rows if d.get("isAvailable") and d["name"].startswith("iPhone")]
           if not phones: sys.exit("The runner needs an available iOS 27 iPhone simulator.")
           print(next((d for d in phones if d["name"] == "iPhone 16"), phones[0])["udid"])')
-          xcodebuild test -project StopwatchPlus.xcodeproj -scheme StopwatchPlus \
+          xcodebuild test -parallel-testing-enabled NO -project StopwatchPlus.xcodeproj -scheme StopwatchPlus \
             -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
   upload:
     needs: test
@@ -68,6 +68,7 @@ jobs:
           signing_dir=$(mktemp -d "$RUNNER_TEMP/asc.XXXXXX")
           keychain="$signing_dir/stopwatch.keychain-db"
           profile_copy=""
+          live_copy=""
           original_keychains=()
           cleanup() {
             if [[ -f "$keychain" ]]; then
@@ -76,6 +77,7 @@ jobs:
               fi
               security delete-keychain "$keychain" || true
             fi
+            if [[ -n "$live_copy" ]]; then rm -f "$live_copy"; fi
             if [[ -n "$profile_copy" ]]; then rm -f "$profile_copy"; fi
             rm -rf "$signing_dir"
           }
@@ -184,7 +186,15 @@ jobs:
           PY
             )
             export SIGNING_CERTIFICATE
-            archive_signing=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$SIGNING_CERTIFICATE" "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_NAME")
+            python3 -B .github/scripts/live_profile.py "$key" "$signing_dir/live.mobileprovision" > "$signing_dir/live.txt"
+            live_uuid=$(sed -n '1p' "$signing_dir/live.txt")
+            LIVE_PROFILE=$(sed -n '2p' "$signing_dir/live.txt")
+            export LIVE_PROFILE
+            if [[ ! -f "$profiles/$live_uuid.mobileprovision" ]]; then
+              live_copy="$profiles/$live_uuid.mobileprovision"
+              cp "$signing_dir/live.mobileprovision" "$live_copy"
+            fi
+            archive_signing=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$SIGNING_CERTIFICATE" "APP_PROFILE=$PROFILE_NAME" "LIVE_PROFILE=$LIVE_PROFILE")
           fi
           archive="$RUNNER_TEMP/StopwatchPlus.xcarchive"
           xcodebuild archive -project StopwatchPlus.xcodeproj -scheme StopwatchPlus -configuration Release \
@@ -200,7 +210,7 @@ jobs:
                          "manageAppVersionAndBuildNumber": False}
               if os.environ["PROFILE_UUID"]:
                   options.update(signingStyle="manual", signingCertificate=os.environ["SIGNING_CERTIFICATE"],
-                                 provisioningProfiles={"com.zenmail.emailclient": os.environ["PROFILE_NAME"]})
+                                 provisioningProfiles={"com.zenmail.emailclient": os.environ["PROFILE_NAME"], "com.zenmail.emailclient.live": os.environ["LIVE_PROFILE"]})
               plistlib.dump(options, out)
           PY
           xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \

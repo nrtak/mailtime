@@ -13,6 +13,7 @@ struct Timers: View {
         VStack(spacing:16) {
             if let current = list.first(where: { $0.id == focused }) ?? list.first {
                 TimerHero(timer:current)
+                if current.started && !current.waiting(Date()) { SaveButton(session:current,sheet:$sheet) }
             }
             HStack {
                 Text("My timers").font(.title2.bold()).tracking(-0.6)
@@ -34,6 +35,11 @@ struct Timers: View {
                 .clipShape(RoundedRectangle(cornerRadius:18))
                 .overlay(RoundedRectangle(cornerRadius:18).stroke(ruleColor))
             }
+            Button { sheet = .together } label: {
+                Label("Finish Together",systemImage:"clock.badge.checkmark")
+                    .font(.headline).frame(maxWidth:.infinity,minHeight:48)
+                    .background(milk,in:RoundedRectangle(cornerRadius:16))
+            }.foregroundStyle(sea)
             HStack {
                 Menu {
                     ForEach(["All"] + folders,id:\.self) { name in
@@ -73,7 +79,8 @@ private struct TimerHero: View {
             let progress = (timer.total-timer.elapsed(now))/max(0.001,timer.total)
             let overtime = done && timer.overtime
             let shown = overtime ? floor(timer.elapsed(now)-timer.total) : (timer.started ? pos.left:timer.total)
-            let status = done ? "FINISHED":timer.active ? "RUNNING":timer.started ? "PAUSED":"READY"
+            let waiting = timer.waiting(now)
+            let status = waiting ? "SCHEDULED":done ? "FINISHED":timer.active ? "RUNNING":timer.started ? "PAUSED":"READY"
             VStack(alignment:.leading,spacing:18) {
                 HStack(spacing:7) {
                     Circle().fill(orange).frame(width:8,height:8)
@@ -85,7 +92,9 @@ private struct TimerHero: View {
                     VStack(alignment:.leading,spacing:6) {
                         Text(timer.name).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         Text((overtime ? "+":"")+display(shown)).digits(56).tracking(-2.4)
-                        if let end = timer.deadline {
+                        if waiting, let start = timer.anchor {
+                            Text("Starts in "+display(start.timeIntervalSince(now))).font(.caption).monospacedDigit()
+                        } else if let end = timer.deadline {
                             Text(end.formatted(date:.abbreviated,time:.shortened)).font(.caption)
                         } else if routine && timer.started && !done {
                             Text("\(timer.steps[pos.index % timer.steps.count].name) · \(pos.index/timer.steps.count+1) of \(timer.rounds) · \(display(timer.total-timer.elapsed(now))) left")
@@ -94,7 +103,9 @@ private struct TimerHero: View {
                     }.frame(maxWidth:.infinity,alignment:.leading)
                     GaugeDial(fraction:max(0,min(1,progress))).frame(width:90,height:90)
                 }.foregroundStyle(.white)
-                if !event || done {
+                if waiting {
+                    Button("Cancel scheduled start") { store.reset(timer) }.foregroundStyle(.white).frame(minHeight:42)
+                } else if !event || done {
                     HStack(spacing:10) {
                         let title = done ? (event ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
                         Button {
@@ -113,7 +124,7 @@ private struct TimerHero: View {
                         }
                     }
                 }
-                if timer.started && !event && !done {
+                if timer.started && !event && !done && !waiting {
                     HStack {
                         Button("−15s") { store.change(timer) { $0.adjust(-15,at:Date()) } }
                         Spacer()
@@ -173,6 +184,7 @@ private struct TimerRow: View {
         return "viewfinder.circle"
     }
     func subtitle(_ now:Date) -> String {
+        if timer.waiting(now), let start = timer.anchor { return "Starts in "+display(start.timeIntervalSince(now)) }
         if timer.done(now) { return "Finished" }
         if timer.started { return display(timer.total-timer.elapsed(now)) + (timer.active ? " · Running":" · Paused") }
         if timer.count > 1 {
@@ -203,7 +215,7 @@ private struct TimerRow: View {
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }.contentShape(Rectangle())
                 }
-                if !event || done {
+                if (!event || done) && !timer.waiting(tick.date) {
                     Button {
                         select()
                         if done { store.reset(timer,restart:!event) }

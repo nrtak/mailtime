@@ -3,5 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleDisplayName</key><string>Stopwatch Plus</string>
 <key>CFBundleName</key><string>Stopwatch Plus</string>
+<key>NSSupportsLiveActivities</key><true/>
+<key>NSAlarmKitUsageDescription</key><string>Stopwatch Plus needs permission to ring the alarms you set, including while your iPhone is locked.</string>
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict></plist>

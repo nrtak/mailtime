@@ -38,14 +38,14 @@ def token(key):
     return (data + b"." + encode(b"".join(parts))).decode("ascii")
 
 
-def api(key, path, query=None, patch=None):
+def api(key, path, query=None, patch=None, post=None):
     url = "https://api.appstoreconnect.apple.com/v1/" + path
     if query:
         url += "?" + urllib.parse.urlencode(query)
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token(key),
                                               "Content-Type": "application/json"},
-                                 method="PATCH" if patch else "GET",
-                                 data=json.dumps(patch).encode() if patch else None)
+                                 method="PATCH" if patch else "POST" if post else "GET",
+                                 data=json.dumps(patch or post).encode() if patch or post else None)
     try:
         with urllib.request.urlopen(req, timeout=30) as response:
             return json.load(response)["data"]
@@ -93,10 +93,10 @@ def main(key, build):
         print("::warning::App name update needs attention. " + problem, flush=True)
     for attempt in range(41):
         rows = api(key, "builds", {"filter[app]": app["id"], "filter[version]": build,
-                                  "filter[preReleaseVersion.version]": "0.2.0"})
+                                  "filter[preReleaseVersion.version]": "0.2.1"})
         state = rows[0]["attributes"]["processingState"] if len(rows) == 1 else "PENDING"
         if attempt % 4 == 0 or state not in ("PENDING", "PROCESSING"):
-            print("Stopwatch Plus 0.2.0 build", build, "processing state:", state, flush=True)
+            print("Stopwatch Plus 0.2.1 build", build, "processing state:", state, flush=True)
         if state == "VALID":
             if problem:
                 sys.exit("Upload processed, but the name was not verified. " + problem)

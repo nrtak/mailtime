@@ -40,7 +40,8 @@ final class EngineTests:XCTestCase {
         XCTAssertEqual(s.position(at(13)).left,52)
         s.adjust(0,at:at(15),skip:true)
         XCTAssertEqual(s.position(at(15)).left,10)
-        XCTAssertEqual(s.total,50)
+        // 15 seconds elapsed, 10 seconds of rest and one 30-second round.
+        XCTAssertEqual(s.total,55)
         s.reset()
         XCTAssertEqual(s.total,60)
     }
@@ -73,5 +74,69 @@ final class EngineTests:XCTestCase {
         XCTAssertEqual(display(2.01),"00:03")
         XCTAssertEqual(display(3624.17,fractions:true),"01:00:24.17")
         XCTAssertEqual(display(86405),"1d 00:00:05")
+    }
+
+    func testManualSaveWithoutHistory() throws {
+        var data = Ledger()
+        data.remember = false
+        var session = Session("Sprints")
+        session.toggle(zero)
+        session.lap(at(3))
+        let copy = session.snapshot(at:at(7))
+        data.keep(copy)
+        session.reset()
+        data.history.removeAll()
+        let saved = try JSONDecoder().decode(Ledger.self,from:JSONEncoder().encode(data))
+        XCTAssertEqual(saved.saved?.first?.duration,7)
+        XCTAssertEqual(saved.saved?.first?.splits.first?.duration,3)
+        XCTAssertTrue(saved.history.isEmpty)
+    }
+    func testSharedFinishAndCues() throws {
+        var l = Ledger()
+        let a = Session("Tea",[Phase("Steep",180)])
+        let b = Session("Pasta",[Phase("Cook",600)])
+        l.sessions = [a,b]
+        XCTAssertFalse(l.coordinate([a.id,b.id],by:at(599),now:zero))
+        XCTAssertTrue(l.sessions.allSatisfy { !$0.started })
+        XCTAssertTrue(l.coordinate([a.id,b.id],by:at(600),now:zero))
+        XCTAssertEqual(l.sessions[0].anchor,at(420))
+        XCTAssertEqual(l.sessions[0].cues(zero).first?.1,at(420))
+        XCTAssertTrue(l.sessions[0].waiting(at(400)))
+        XCTAssertEqual(l.sessions[1].anchor,zero)
+        XCTAssertEqual(l.sessions[0].position(at(510)).left,90)
+        XCTAssertTrue(l.sessions.allSatisfy { $0.done(at(600)) })
+        XCTAssertEqual(l.sessions[0].cues(zero).last?.1,at(600))
+    }
+    func testRejectBusyTimer() {
+        var l = Ledger()
+        l.sessions[2].toggle(zero)
+        let ids = Set([l.sessions[2].id,l.sessions[3].id])
+        XCTAssertFalse(l.coordinate(ids,by:at(5000),now:zero))
+        XCTAssertFalse(l.sessions[3].started)
+    }
+    func testTimerSnapshot() {
+        var timer = Session("Tea",[Phase("Steep",180)])
+        timer.toggle(zero)
+        timer.toggle(at(20))
+        let record = timer.snapshot(at:at(40))
+        XCTAssertEqual(record.duration,20)
+        XCTAssertEqual(record.plan,180)
+        XCTAssertEqual(timer.position(at(50)).left,160)
+    }
+    func testAlarmWeekdaysAndStorage() throws {
+        var wake = Wake()
+        XCTAssertEqual(wake.summary,"Once")
+        wake.weekdays = Set(0...4)
+        XCTAssertEqual(wake.summary,"Weekdays")
+        var data = Ledger()
+        data.alarms = [wake]
+        let saved = try JSONDecoder().decode(Ledger.self,from:JSONEncoder().encode(data))
+        XCTAssertEqual(saved.alarms?.first?.weekdays,Set(0...4))
+    }
+    func testPreviousLedgerDecodes() throws {
+        let data = try JSONEncoder().encode(Ledger())
+        let old = try JSONDecoder().decode(Ledger.self,from:data)
+        XCTAssertNil(old.alarms)
+        XCTAssertNil(old.saved)
     }
 }

@@ -1,0 +1,187 @@
+import AlarmKit
+import SwiftUI
+import UIKit
+
+struct Wake: Identifiable, Codable {
+    var id = UUID()
+    var name = "Alarm"
+    var hour = 7
+    var minute = 0
+    var weekdays: Set<Int> = []
+    var enabled = true
+
+    static let days: [Locale.Weekday] = [.monday,.tuesday,.wednesday,.thursday,.friday,.saturday,.sunday]
+    static let labels = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
+    var schedule: Alarm.Schedule {
+        let time = Alarm.Schedule.Relative.Time(hour:hour,minute:minute)
+        let days = Self.days.indices.filter { weekdays.contains($0) }.map { Self.days[$0] }
+        return .relative(.init(time:time,repeats:days.isEmpty ? .never:.weekly(days)))
+    }
+    var summary: String {
+        if weekdays.isEmpty { return "Once" }
+        if weekdays.count == 7 { return "Every day" }
+        if weekdays == Set(0...4) { return "Weekdays" }
+        return Self.labels.indices.filter { weekdays.contains($0) }.map { Self.labels[$0] }.joined(separator:", ")
+    }
+    var date: Date {
+        Calendar.current.date(from:DateComponents(year:2001,month:1,day:15,hour:hour,minute:minute)) ?? Date()
+    }
+}
+
+private struct WakeMetadata: AlarmMetadata { }
+
+extension Store {
+    func synchronizeAlarms() {
+        guard !alarmBusy, let stored = data.alarms, !stored.isEmpty else { return }
+        let manager = AlarmManager.shared
+        guard manager.authorizationState == .authorized else {
+            alarmMessage = "Alarms need permission. Check Stopwatch Plus in iOS Settings."
+            return
+        }
+        do {
+            let ids = Set(try manager.alarms.map(\.id))
+            var updated = stored
+            for i in updated.indices { updated[i].enabled = ids.contains(updated[i].id) }
+            if updated.map(\.enabled) != stored.map(\.enabled) {
+                data.alarms = updated
+                persist()
+            }
+            alarmMessage = nil
+        } catch { alarmMessage = "Unable to check alarm status. Try again." }
+    }
+
+    func applyAlarm(_ item:Wake, delete:Bool = false) async -> Bool {
+        guard !alarmBusy else { return false }
+        guard !storageError else { alarmMessage = "Cannot save alarms while device storage is unavailable."; return false }
+        alarmBusy = true
+        defer { alarmBusy = false }
+        let manager = AlarmManager.shared
+        do {
+            if !delete && item.enabled {
+                let authorization = try await manager.requestAuthorization()
+                guard authorization == .authorized else {
+                    alarmMessage = "Allow alarms for Stopwatch Plus in iOS Settings to turn this alarm on."
+                    return false
+                }
+                let title: LocalizedStringResource = "\(item.name)"
+                let alert = AlarmPresentation.Alert(title:title)
+                let attributes = AlarmAttributes(presentation:AlarmPresentation(alert:alert),
+                                                 metadata:WakeMetadata(),tintColor:orange)
+                let config = AlarmManager.AlarmConfiguration<WakeMetadata>.alarm(schedule:item.schedule,attributes:attributes)
+                _ = try await manager.schedule(id:item.id,configuration:config)
+            } else if manager.authorizationState == .authorized {
+                if try manager.alarms.contains(where:{$0.id == item.id}) {
+                    try manager.cancel(id:item.id)
+                }
+            }
+            var rows = data.alarms ?? []
+            rows.removeAll { $0.id == item.id }
+            if !delete { rows.append(item) }
+            data.alarms = rows.sorted { $0.hour*60+$0.minute < $1.hour*60+$1.minute }
+            persist()
+            alarmMessage = nil
+            pulse()
+            return true
+        } catch {
+            alarmMessage = "The alarm change could not be confirmed. Check permissions and try again."
+            return false
+        }
+    }
+}
+
+struct Alarms: View {
+    @EnvironmentObject var store:Store
+    @Binding var sheet:Sheet?
+    var body:some View {
+        VStack(alignment:.leading,spacing:14) {
+            if let error = store.alarmMessage {
+                Text(error).font(.subheadline)
+                Button("Open iOS Settings") {
+                    if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }.foregroundStyle(sea)
+            }
+            if (store.data.alarms ?? []).isEmpty {
+                VStack(spacing:16) {
+                    Image(systemName:"alarm").font(.system(size:42)).foregroundStyle(orange)
+                    Text("No alarms").font(.title2.bold())
+                    Text("Wake up once or repeat on selected days.").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                    Action("Add alarm","plus",orange) { sheet = .alarm(Wake()) }
+                }.multilineTextAlignment(.center).foregroundStyle(.white).padding(22)
+                    .background(pine,in:RoundedRectangle(cornerRadius:25))
+            }
+            ForEach(store.data.alarms ?? []) { alarm in
+                HStack {
+                    Button { sheet = .alarm(alarm) } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(clockText(alarm.date,.current,store.data.use24)).digits(37)
+                            Text(alarm.name).font(.headline).lineLimit(1)
+                            Text(alarm.summary).font(.caption).foregroundStyle(dim)
+                        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }
+                    Toggle(alarm.name,isOn:Binding(get:{alarm.enabled},set:{ new in
+                        var copy = alarm
+                        copy.enabled = new
+                        Task { _ = await store.applyAlarm(copy) }
+                    })).labelsHidden().toggleStyle(.switch)
+                }.panel().disabled(store.alarmBusy)
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+
+struct AlarmEditor:View {
+    @EnvironmentObject var store:Store
+    @Environment(\.dismiss) var dismiss
+    @State var draft:Wake
+    @State private var confirm = false
+    var time: Binding<Date> {
+        Binding(get:{ draft.date },set:{ value in
+            draft.hour = Calendar.current.component(.hour,from:value)
+            draft.minute = Calendar.current.component(.minute,from:value)
+        })
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("Time",selection:time,displayedComponents:.hourAndMinute).datePickerStyle(.wheel).labelsHidden()
+                    TextField("Alarm label",text:$draft.name)
+                    Toggle("Enabled",isOn:$draft.enabled)
+                }
+                Section("Repeat · "+draft.summary) {
+                    HStack {
+                        Button("Once") { draft.weekdays = [] }
+                        Spacer()
+                        Button("Weekdays") { draft.weekdays = Set(0...4) }
+                        Spacer()
+                        Button("Daily") { draft.weekdays = Set(0...6) }
+                    }.buttonStyle(.borderless)
+                    ForEach(Wake.labels.indices,id:\.self) { i in
+                        Toggle(Wake.labels[i],isOn:Binding(get:{ draft.weekdays.contains(i) },set:{ on in
+                            if on { draft.weekdays.insert(i) } else { draft.weekdays.remove(i) }
+                        }))
+                    }
+                }
+                if store.data.alarms?.contains(where:{$0.id == draft.id}) == true {
+                    Button("Delete alarm",role:.destructive) { confirm = true }
+                }
+                if let error = store.alarmMessage { Text(error).foregroundStyle(.red) }
+            }
+            .disabled(store.alarmBusy)
+            .interactiveDismissDisabled(store.alarmBusy)
+            .navigationTitle("Alarm").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(store.alarmBusy) }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Save") { submit(false) }.disabled(store.alarmBusy || draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .confirmationDialog("Delete this alarm?",isPresented:$confirm) {
+                Button("Delete alarm",role:.destructive) { submit(true) }
+            }
+        }
+    }
+    func submit(_ delete:Bool) {
+        Task { if await store.applyAlarm(draft,delete:delete) { dismiss() } }
+    }
+}

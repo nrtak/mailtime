@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AlarmKit
 
 let sea = Color(red:0.12,green:0.34,blue:0.28)
 let orange = Color(red:1.0,green:0.54,blue:0.35)
@@ -48,10 +49,11 @@ struct Action: View {
     }
 }
 enum Page: String, CaseIterable, Identifiable {
-    case timers = "Timers", watch = "Stopwatch", count = "Counters", clock = "Clock"
+    case timers = "Timers", watch = "Stopwatch", count = "Counters", alarms = "Alarms", clock = "Clock"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .alarms: return "alarm"
         case .clock: return "clock"
         case .watch: return "stopwatch"
         case .timers: return "timer"
@@ -60,12 +62,12 @@ enum Page: String, CaseIterable, Identifiable {
     }
 }
 enum Sheet: Identifiable {
-    case settings, history, city, session(Session), counter(Tally)
+    case settings, together, history, saved, save(Record), alarm(Wake), city, session(Session), counter(Tally)
     var id: String { String(describing:self) }
 }
 
 @main struct StopwatchPlusApp: App {
-    @StateObject private var store = Store()
+    @StateObject private var store = Store.shared
     var body: some Scene {
         WindowGroup { Dashboard().environmentObject(store).preferredColorScheme(.light).tint(sea) }
     }
@@ -88,6 +90,10 @@ struct Dashboard: View {
         .sheet(item:$sheet) { item in
             switch item {
             case .history: History()
+            case .together: FinishTogether()
+            case .alarm(let alarm): AlarmEditor(draft:alarm)
+            case .save(let record): SaveEditor(draft:record)
+            case .saved: SavedList()
             case .settings: Preferences()
             case .city: CityPicker()
             case .session(let s): Editor(draft:s) { new in
@@ -97,9 +103,17 @@ struct Dashboard: View {
             case .counter(let t): CounterEditor(draft:t)
             }
         }
+        .task {
+            for await _ in AlarmManager.shared.alarmUpdates {
+                if Task.isCancelled { break }
+                store.synchronizeAlarms()
+            }
+        }
         .task(id:scene) {
             UIApplication.shared.isIdleTimerDisabled = scene == .active && store.data.stayAwake
             guard scene == .active else { return }
+            store.synchronizeAlarms()
+            store.syncActivities()
             store.reconcile()
             store.refresh()
             while !Task.isCancelled {
@@ -118,7 +132,10 @@ struct Dashboard: View {
                         HStack(spacing:10) {
                             Brand()
                             Spacer()
+                            Button { sheet = .saved } label: { RoundIcon(symbol:"bookmark") }
+                                .accessibilityLabel("Saved sessions")
                             Menu {
+                                Button("Saved sessions",systemImage:"bookmark") { sheet = .saved }
                                 Button("History",systemImage:"clock.arrow.circlepath") { sheet = .history }
                                 Button("Settings & alerts",systemImage:"gearshape") { sheet = .settings }
                             } label: { RoundIcon(symbol:"bell") }.accessibilityLabel("History, settings and alerts")
@@ -129,6 +146,7 @@ struct Dashboard: View {
                             if tab != .timers {
                                 Button {
                                     switch tab {
+                                    case .alarms: sheet = .alarm(Wake())
                                     case .watch: sheet = .session(Session(""))
                                     case .count: sheet = .counter(Tally(""))
                                     case .clock: sheet = .city
@@ -137,6 +155,7 @@ struct Dashboard: View {
                                 } label: { RoundIcon(symbol:"plus") }.accessibilityLabel("Add")
                             }
                         }
+                        if let warning = store.liveWarning { Text(warning).font(.footnote).foregroundStyle(dim) }
                         if store.storageError { Text("Couldn’t access saved data. Changes may not persist.").foregroundStyle(.orange) }
                         if let msg = store.alertMessage, tab == .timers { Text(msg).foregroundStyle(.orange).font(.footnote) }
                         if let undo = store.undoState {
@@ -150,6 +169,7 @@ struct Dashboard: View {
                         switch tab {
                         case .watch: Watches(selected:$selected,sheet:$sheet)
                         case .timers: Timers(sheet:$sheet,folder:$folder,focused:$focusTimer)
+                        case .alarms: Alarms(sheet:$sheet)
                         case .clock: Clocks()
                         case .count: Counters(sheet:$sheet)
                         }
@@ -167,7 +187,7 @@ struct Dashboard: View {
                                     } label: {
                                         TimelineView(.periodic(from:.now,by:1)) { tick in
                                             let v = s.elapsed(tick.date)
-                                            Label(s.name+"  "+display(s.stopwatch ? floor(v):s.total-v),systemImage:s.stopwatch ? "stopwatch":"timer")
+                                            Label(s.name+"  "+display(s.waiting(tick.date) ? (s.anchor ?? tick.date).timeIntervalSince(tick.date):s.stopwatch ? floor(v):s.total-v),systemImage:s.stopwatch ? "stopwatch":"timer")
                                                 .font(.subheadline.bold()).monospacedDigit().padding(.horizontal,16).frame(height:44).crystal()
                                         }
                                     }

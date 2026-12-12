@@ -11,16 +11,30 @@ struct Timers: View {
             .sorted { $0.favorite == true && $1.favorite != true }
         let folders = Set(all.map(\.folder)).subtracting(["All",""]).sorted()
         let list = all.filter { folder == "All" || !folders.contains(folder) || $0.folder == folder }
-        VStack(spacing:16) {
+        VStack(spacing:10) {
             if let current = list.first(where: { $0.id == focused }) ?? list.first {
                 TimerHero(timer:current)
-                if current.started && !current.waiting(Date()) { SaveButton(session:current,sheet:$sheet) }
+                if current.started && !current.waiting(Date()) { SaveButton(session:current,sheet:$sheet).id(current.id) }
             }
-            HStack {
-                Text("My timers").font(.title2.bold()).tracking(-0.6)
+            QuickBar { seconds in
+                folder = "All"
+                focused = store.startQuick(seconds)
+            } custom:{ sheet = .quick }
+            HStack(spacing:8) {
+                Text(folders.contains(folder) ? folder:"My timers").lineLimit(1).font(.title2.bold()).tracking(-0.6)
                 Spacer()
+                Menu {
+                    Button("Start or Finish Together",systemImage:"clock.badge.checkmark") { sheet = .together }
+                    if !folders.isEmpty {
+                        Picker("Folder",selection:$folder) {
+                            ForEach(["All"] + folders,id:\.self) { name in Text(name).tag(name) }
+                        }
+                    }
+                } label: { Image(systemName:"ellipsis.circle").frame(width:44,height:44) }.accessibilityLabel("Timer groups and folders")
                 Button {
-                    sheet = .session(Session("",[Phase("Timer",300)]))
+                    var timer = Session("",[Phase("Timer",300)])
+                    if folders.contains(folder) { timer.folder = folder }
+                    sheet = .session(timer)
                 } label: {
                     Label("New timer",systemImage:"plus").font(.subheadline.bold()).frame(minHeight:44)
                 }.foregroundStyle(sea)
@@ -37,39 +51,47 @@ struct Timers: View {
                 .overlay(RoundedRectangle(cornerRadius:18).stroke(ruleColor))
             }
             TimelinePanel()
-            Button { sheet = .together } label: {
-                Label("Start or Finish Together",systemImage:"clock.badge.checkmark")
-                    .font(.headline).frame(maxWidth:.infinity,minHeight:48)
-                    .background(milk,in:RoundedRectangle(cornerRadius:16))
-            }.foregroundStyle(sea)
-            HStack {
-                Menu {
-                    ForEach(["All"] + folders,id:\.self) { name in
-                        Button(name) { folder = name }
-                    }
-                } label: {
-                    Label(folders.contains(folder) ? folder:"Folders",systemImage:"folder")
-                        .font(.subheadline.weight(.medium)).frame(minHeight:44)
-                }
-                Spacer()
-                Menu {
-                    Button("Enter digits",systemImage:"number") { sheet = .quick }
-                    ForEach([1,5,10,15],id:\.self) { n in
-                        Button("\(n) min") {
-                            var t = Session("\(n) min",[Phase("Quick",n*60)])
-                            t.toggle(Date())
-                            folder = "All"
-                            focused = t.id
-                            store.save(t)
-                        }
-                    }
-                } label: { Label("Quick start",systemImage:"bolt").font(.subheadline.bold()).frame(minHeight:44) }
-            }.foregroundStyle(sea)
         }
     }
 }
 
-private struct TimerHero: View {
+private struct QuickBar:View {
+    let run:(Int)->Void
+    let custom:()->Void
+    var body:some View {
+        HStack(spacing:6) {
+            ForEach([1,5,10,15],id:\.self) { n in
+                Button { run(n*60) } label: {
+                    Text("\(n)m").frame(maxWidth:.infinity,minHeight:44).background(milk,in:Capsule())
+                }.accessibilityLabel("Start \(n) minute timer")
+            }
+            Button(action:custom) { Image(systemName:"number").frame(width:46,height:44).background(milk,in:Capsule()) }
+                .accessibilityLabel("Enter timer duration")
+        }.font(.subheadline.bold()).foregroundStyle(sea)
+    }
+}
+
+private extension Store {
+    func makeQuick(_ seconds:Int) -> Session {
+        let title = seconds%60 == 0 ? "\(seconds/60) min":"Quick · "+display(Double(seconds))
+        return Session(title,[Phase("Quick",seconds)])
+    }
+}
+extension Store {
+    @discardableResult func startQuick(_ seconds:Int) -> UUID {
+        var t = makeQuick(seconds)
+        let now = Date()
+        if let old = data.sessions.first(where:{ $0.quick == true && $0.name == t.name && $0.steps.first?.seconds == seconds && !$0.started }) {
+            t = old
+        }
+        t.quick = true
+        t.toggle(now)
+        save(t)
+        return t.id
+    }
+}
+
+private struct TimerHero:private struct TimerHero: View {
     @EnvironmentObject var store:Store
     let timer: Session
     var body:some View {
@@ -120,7 +142,7 @@ private struct TimerHero: View {
                                 .font(.headline).foregroundStyle(Color.black).frame(maxWidth:.infinity,minHeight:48)
                                 .background(orange,in:RoundedRectangle(cornerRadius:15))
                         }
-                        if !event {
+                        if !event && timer.started {
                             Button { store.reset(timer) } label: {
                                 Image(systemName:"arrow.counterclockwise").foregroundStyle(.white)
                                     .frame(width:48,height:48).background(.white.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
@@ -137,8 +159,7 @@ private struct TimerHero: View {
                             Spacer()
                             Button(timer.budget == true ? "Done":"Skip") { store.change(timer) { $0.adjust(0,at:Date(),skip:true) } }
                         }
-                        Spacer()
-                        Button("Cancel") { store.reset(timer) }
+
                     }.foregroundStyle(.white).font(.subheadline.bold()).frame(minHeight:34)
                 }
             }.padding(19).background(pine,in:RoundedRectangle(cornerRadius:25))
@@ -238,6 +259,7 @@ private struct TimerRow: View {
                         Button("Duplicate") {
                             var copy = timer
                             copy.reset()
+                            copy.quick = nil
                             copy.id = UUID()
                             copy.name += " copy"
                             edit(copy)
@@ -255,7 +277,7 @@ struct QuickPanel:View {
     @Environment(\.dismiss) var dismiss
     @State private var input = ""
     @FocusState private var focus:Bool
-    let run:(Session)->Void
+    let run:(Int)->Void
     var body:some View {
         NavigationStack {
             VStack(spacing:18) {
@@ -265,8 +287,7 @@ struct QuickPanel:View {
                 Text("Enter HHMMSS from the right. 1530 gives 15 min 30 sec.").font(.footnote)
                 Action("Start","play.fill",orange) {
                     guard let n = quickSeconds(input) else { return }
-                    var t = Session("Quick · "+display(Double(n)),[Phase("Timer",n)])
-                    t.toggle(Date()); run(t); dismiss()
+                    run(n); dismiss()
                 }.disabled(quickSeconds(input) == nil)
                 Spacer()
             }.padding().navigationTitle("Quick timer").toolbar { Button("Cancel") { dismiss() } }
@@ -282,7 +303,7 @@ struct TimelinePanel:View {
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let active = store.data.sessions.filter { !$0.stopwatch && $0.active && !$0.done(tick.date) }
                 .sorted { $0.finishDate < $1.finishDate }
-            if !active.isEmpty {
+            if active.count > 1 {
                 DisclosureGroup("Timeline · \(active.count)") {
                     ForEach(active) { t in
                         HStack {

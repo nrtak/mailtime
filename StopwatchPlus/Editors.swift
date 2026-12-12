@@ -7,41 +7,55 @@ struct Editor: View {
     @Environment(\.dismiss) var dismiss
     @State var draft: Session
     var commit:(Session)->Void
+    @State private var routine = false
     @State private var chooseAudio = false
     @State private var audioError = false
     @State private var event = false
     @State private var target = Date().addingTimeInterval(3600)
+    private func finish(start:Bool) {
+        let now = Date()
+        var value = draft
+        if event {
+            guard target > now else { return }
+            value.anchor = now; value.deadline = target; value.overtime = true
+            value.rounds = 1; value.steps = [Phase("Event",1)]
+        }
+        if value.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            value.name = event ? "Event":display(value.total)+" timer"
+        }
+        value.quick = nil
+        if start { value.toggle(now) }
+        commit(value)
+        dismiss()
+    }
     var valid:Bool {
-        !draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty &&
+        (!draft.stopwatch || !draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) &&
         (draft.stopwatch || (event ? target > Date() : draft.steps.allSatisfy { $0.seconds > 0 && $0.seconds <= 8553600 && !$0.name.isEmpty }))
     }
     var body:some View {
         NavigationStack {
             Form {
-                Section {
+                if draft.stopwatch {
                     TextField("Name",text:$draft.name)
-                    if !draft.stopwatch {
-                        TextField("Folder (optional)",text:$draft.folder)
-                        HStack {
-                            ForEach(palette.indices,id:\.self) { i in
-                                Button { draft.tint = i } label: {
-                                    Circle().fill(palette[i]).frame(width:34,height:34).overlay {
-                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 ? ink:Color.white) }
-                                    }.frame(maxWidth:.infinity)
-                                }.buttonStyle(.borderless).accessibilityLabel(["Orange","Green","Violet","Blue","Pink"][i])
-                            }
-                        }
-                    }
-                }
-                if !draft.stopwatch {
+                } else {
                     Picker("Mode",selection:$event) {
-                        Text("Duration / routine").tag(false)
+                        Text("Countdown").tag(false)
                         Text("Date & time").tag(true)
                     }.pickerStyle(.segmented)
                     if event {
                         DatePicker("Target",selection:$target,in:Date()...)
                         Text("Starts on save and counts up after the event.").font(.footnote)
                     } else {
+                        if !routine && draft.count == 1 {
+                            Section {
+                                HStack {
+                                    DurationPart(seconds:$draft.steps[0].seconds,unit:3600,limit:2376,label:"Hours")
+                                    DurationPart(seconds:$draft.steps[0].seconds,unit:60,limit:59,label:"Min")
+                                    DurationPart(seconds:$draft.steps[0].seconds,unit:1,limit:59,label:"Sec")
+                                }
+                                Button("Intervals & repeats",systemImage:"repeat") { routine = true }
+                            }
+                        } else {
                         Section("Templates") {
                             HStack {
                                 Button("Pomodoro") { draft.steps = [Phase("Focus",1500),Phase("Break",300)]; draft.rounds = 4 }
@@ -79,10 +93,34 @@ struct Editor: View {
                                 if draft.budget == true { Text("Tap Done early to divide spare time evenly among all remaining steps, including breaks.").font(.caption) }
                             }
                             Text("Total   "+display(draft.total)).monospacedDigit()
-                            Toggle("Count up after finishing",isOn:$draft.overtime)
+                            if draft.count == 1 { Button("Simple countdown") { routine = false } }
+                        }
                         }
                     }
                     Section {
+                        TextField("Name (optional)",text:$draft.name)
+                        if !event {
+                            Button { finish(start:true) } label: {
+                                Label("Start timer",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44).bold()
+                            }.disabled(!valid)
+                        }
+                    }
+                    Section {
+                        DisclosureGroup("Timer options") {
+                        TextField("Folder (optional)",text:$draft.folder)
+                        HStack {
+                            ForEach(palette.indices,id:\.self) { i in
+                                Button { draft.tint = i } label: {
+                                    Circle().fill(palette[i]).frame(width:34,height:34).overlay {
+                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 ? ink:Color.white) }
+                                    }.frame(maxWidth:.infinity)
+                                }.buttonStyle(.borderless).accessibilityLabel(["Orange","Green","Violet","Blue","Pink"][i])
+                            }
+                        }
+
+                            if !event { Toggle("Count up after finishing",isOn:$draft.overtime) }
+                        }
+                        DisclosureGroup("Sound & alerts") {
                         Picker("Sound",selection:$draft.tone) {
                             ForEach(Tone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                         }
@@ -98,8 +136,7 @@ struct Editor: View {
                         }
                         Toggle("Halfway reminder",isOn:$draft.halfway)
                         Toggle("Speak alerts while open",isOn:$draft.talk)
-                    } footer: {
-                        Text("Allow notifications for sound and speech. Silent mode and Focus can mute alerts.")
+                        }
                     }
                 }
             }
@@ -113,15 +150,7 @@ struct Editor: View {
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("Save") {
-                        if event {
-                            guard target > Date() else { return }
-                            draft.anchor = Date(); draft.deadline = target; draft.overtime = true
-                            draft.rounds = 1; draft.steps = [Phase("Event",1)]
-                        }
-                        commit(draft)
-                        dismiss()
-                    }.disabled(!valid)
+                    Button(event ? "Start":"Save") { finish(start:false) }.disabled(!valid)
                 }
             }
         }
@@ -153,9 +182,11 @@ struct CounterEditor:View {
         NavigationStack {
             Form {
                 TextField("Name",text:$draft.name)
+                DisclosureGroup("Step & goal") {
                 Stepper("Step   \(draft.step)",value:$draft.step,in:1...1000)
                 LabeledContent("Goal") { TextField("0",value:$draft.goal,format:.number).keyboardType(.numberPad).multilineTextAlignment(.trailing) }
                 Text("Set a goal of 0 for open-ended counting.").font(.footnote)
+                }
             }.navigationTitle("Counter")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }

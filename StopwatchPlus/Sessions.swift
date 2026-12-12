@@ -10,6 +10,7 @@ struct Watches: View {
         VStack(spacing:18) {
             let watches = store.data.sessions.filter(\.stopwatch)
         if let s = watches.first(where:{$0.id == selected}) ?? watches.first {
+            HStack {
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack {
                     ForEach(watches) { w in
@@ -26,6 +27,13 @@ struct Watches: View {
                         }
                     }
                 }
+            }
+            Expand(id:s.id)
+                Menu {
+                    Button("Rename",systemImage:"pencil") { sheet = .session(s) }
+                    if !s.splits.isEmpty { ShareLink(item:report(s.name,s.splits)) { Label("Share laps",systemImage:"square.and.arrow.up") } }
+                    if watches.count > 1 { Button("Delete",role:.destructive) { store.reset(s,delete:true) } }
+                } label: { Image(systemName:"slider.horizontal.3").frame(width:44,height:44) }.accessibilityLabel("Stopwatch options")
             }
             let fastest = s.best
             TimelineView(.animation(minimumInterval:1.0/30,paused:!s.active)) { tick in
@@ -46,30 +54,23 @@ struct Watches: View {
                 }.frame(maxWidth:345).frame(maxWidth:.infinity)
             }
             HStack(spacing:14) {
-                if s.active || !s.started {
-                    Action("Lap","flag.fill") { store.change(s) { $0.lap(Date()) } }.disabled(!s.active).opacity(s.active ? 1:0.5)
-                } else { Action("Reset","arrow.counterclockwise") { store.reset(s) } }
+                if s.active {
+                    Action("Lap","flag.fill") { store.change(s) { $0.lap(Date()) } }
+                } else if s.started { Action("Reset","arrow.counterclockwise") { store.reset(s) } }
                 Action(s.active ? "Pause":s.started ? "Resume":"Start",s.active ? "pause.fill":"play.fill",s.active ? .orange:orange) {
                     store.change(s) { $0.toggle(Date()) }
                 }
             }
-            GhostPanel(session:s)
-            if s.started { SaveButton(session:s,sheet:$sheet) }
+            if store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true { GhostPanel(session:s) }
+            if s.started { SaveButton(session:s,sheet:$sheet).id(s.id) }
             HStack {
-                Text("Laps").font(.title3.bold())
+                if !s.splits.isEmpty { Text("Laps").font(.title3.bold()) }
                 if let best = fastest {
                     Label(display(best,fractions:true),systemImage:"medal.fill").font(.caption.bold()).monospacedDigit().foregroundStyle(.orange)
                 }
                 Spacer()
-                Menu {
-                    Button("Rename",systemImage:"pencil") { sheet = .session(s) }
-                    if !s.splits.isEmpty { ShareLink(item:report(s.name,s.splits)) { Label("Share laps",systemImage:"square.and.arrow.up") } }
-                    if watches.count > 1 { Button("Delete",role:.destructive) { store.reset(s,delete:true) } }
-                } label: { Image(systemName:"slider.horizontal.3").frame(width:44,height:44) }.accessibilityLabel("Stopwatch options")
             }
-            if s.splits.isEmpty {
-                Text("Tap Lap while running to record a split.").font(.subheadline).foregroundStyle(dim).frame(maxWidth:.infinity).panel()
-            } else {
+            if !s.splits.isEmpty {
                 let best = s.best
                 let slow = s.splits.map(\.duration).max()
                 HStack { Text("LAP"); Spacer(); Text("LAP TIME"); Text("TOTAL").frame(width:108,alignment:.trailing) }.font(.caption.bold()).foregroundStyle(dim)
@@ -130,7 +131,7 @@ struct GhostPanel:View {
                 }
             } label: { Label(match?.name ?? "Ghost stopwatch",systemImage:"figure.run").lineLimit(1) }
             Spacer()
-            Expand(id:session.id)
+
         }.foregroundStyle(sea)
         if let r = match {
             TimelineView(.periodic(from:.now,by:0.1)) { tick in

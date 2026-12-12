@@ -37,6 +37,7 @@ public struct Session: Codable, Identifiable {
     public var deadline: Date?
     public var splits: [Split] = []
     public var anchor: Date?
+    var quick:Bool?
     var favorite: Bool?
     var cohort: UUID?
     var ghost: UUID?

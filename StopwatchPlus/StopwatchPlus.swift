@@ -116,7 +116,7 @@ struct Dashboard: View {
         .fullScreenCover(item:$store.expanded) { target in BigFace(target:target) }
         .sheet(item:$sheet) { item in
             switch item {
-            case .quick: QuickPanel { t in folder = "All"; focusTimer = t.id; store.save(t) }
+            case .quick: QuickPanel { seconds in folder = "All"; focusTimer = store.startQuick(seconds) }
             case .history: History()
             case .together: FinishTogether()
             case .alarm(let alarm): AlarmEditor(draft:alarm)
@@ -157,22 +157,19 @@ struct Dashboard: View {
             paper.ignoresSafeArea()
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing:20) {
+                    VStack(spacing:12) {
                         HStack(spacing:10) {
                             Brand()
                             Spacer()
                             Button { sheet = .saved } label: { RoundIcon(symbol:"bookmark") }
                                 .accessibilityLabel("Saved sessions")
-                            Menu {
-                                Button("Saved sessions",systemImage:"bookmark") { sheet = .saved }
-                                Button("History",systemImage:"clock.arrow.circlepath") { sheet = .history }
-                                Button("Settings & alerts",systemImage:"gearshape") { sheet = .settings }
-                            } label: { RoundIcon(symbol:"bell") }.accessibilityLabel("History, settings and alerts")
+                            Button { sheet = .settings } label: { RoundIcon(symbol:"gearshape") }
+                                .accessibilityLabel("Settings")
                         }.id("top")
                         HStack {
                             Text(tab.rawValue).font(.system(size:40,weight:.bold)).tracking(-1.5).minimumScaleFactor(0.65).lineLimit(1)
                             Spacer()
-                            if tab != .timers {
+                            if tab != .timers && !(tab == .alarms && (store.data.alarms ?? []).isEmpty) {
                                 Button {
                                     switch tab {
                                     case .alarms: sheet = .alarm(Wake())
@@ -205,7 +202,7 @@ struct Dashboard: View {
                     }.frame(maxWidth:610).padding(.horizontal,19).padding(.vertical,16).frame(maxWidth:.infinity)
                 }
                 .safeAreaInset(edge:.bottom) {
-                    let active = store.data.sessions.filter { $0.active && !$0.recorded && ($0.stopwatch ? tab != .watch : tab != .timers) }
+                    let active = store.data.sessions.filter { $0.active && !$0.recorded && ($0.stopwatch ? tab != .watch : tab != .timers || (folder != "All" && $0.folder != folder)) }
                     if !active.isEmpty {
                         ScrollView(.horizontal,showsIndicators:false) {
                             HStack {

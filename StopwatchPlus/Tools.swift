@@ -29,13 +29,12 @@ struct Clocks: View {
             let m = cal.component(.minute,from:now)
             let s = cal.component(.second,from:now)
             VStack(spacing:13) {
-                Expand(id:nil)
-                Dial(seconds:Double(h*3600+m*60+s),clock:true).frame(maxWidth:262)
+                Dial(seconds:Double(h*3600+m*60+s),clock:true).frame(maxWidth:262).frame(maxWidth:.infinity).overlay(alignment:.topTrailing) { Expand(id:nil) }
                 Text(clockText(now,.current,store.data.use24,seconds:true)).digits(38)
                 Text(now.formatted(date:.complete,time:.omitted)).font(.subheadline).foregroundStyle(dim)
-                VStack {
+                DisclosureGroup(offset == 0 ? "Compare time zones":String(format:"%+.1f hours",offset)) {
                     HStack {
-                        Text(offset == 0 ? "Compare time zones":String(format:"%+.1f hours",offset)).bold()
+                        Text("Time offset")
                         Spacer()
                         Button("Now") { offset = 0 }.foregroundStyle(sea)
                     }
@@ -95,7 +94,7 @@ struct Counters:View {
                         Spacer()
                         Button { change(counter.id) { $0.undo() } } label: {
                             Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
-                        }.disabled(counter.previous == nil).accessibilityLabel("Undo")
+                        }.disabled(counter.previous == nil).opacity(counter.previous == nil ? 0:1).accessibilityLabel("Undo")
                         Menu {
                             Button(counter.favorite == true ? "Unpin":"Pin to top",systemImage:"star") {
                                 change(counter.id) { $0.favorite = $0.favorite != true }
@@ -109,15 +108,17 @@ struct Counters:View {
                         Button { change(counter.id) { $0.set($0.value-$0.step) } } label: {
                             Image(systemName:"minus").frame(width:62,height:62).crystal()
                         }.accessibilityLabel("Subtract \(counter.step)")
-                        Text(String(counter.value)).digits(59).contentTransition(.numericText()).frame(maxWidth:.infinity)
                         Button { change(counter.id) { $0.set($0.value+$0.step) } } label: {
-                            Image(systemName:"plus").font(.title2.bold()).frame(width:64,height:64).background(orange,in:Circle()).foregroundStyle(ink)
+                            Text(String(counter.value)).digits(59).contentTransition(.numericText()).frame(maxWidth:.infinity).contentShape(Rectangle())
+                        }.accessibilityHint("Add \(counter.step)")
+                        Button { change(counter.id) { $0.set($0.value+$0.step) } } label: {
+                            Image(systemName:"plus").font(.title2.bold()).frame(width:64,height:64).background(orange,in:Circle()).foregroundStyle(Color.black)
                         }.accessibilityLabel("Add \(counter.step)")
                     }
                     if counter.goal > 0 {
                         ProgressView(value:min(1,Double(counter.value)/Double(counter.goal))).tint(sea)
                         Text(counter.value >= counter.goal ? "Goal reached":"Goal  \(counter.goal)").font(.subheadline).foregroundStyle(sea)
-                    } else { Text("Step  \(counter.step)").font(.caption).foregroundStyle(dim) }
+                    } else if counter.step != 1 { Text("Step  \(counter.step)").font(.caption).foregroundStyle(dim) }
                 }.panel()
             }
         }.confirmationDialog("Delete this counter?",isPresented:Binding(get:{deletion != nil},set:{ if !$0 { deletion = nil } }),presenting:deletion) { t in

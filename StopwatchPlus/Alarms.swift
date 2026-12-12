@@ -173,9 +173,24 @@ struct AlarmEditor:View {
                 Section {
                     DatePicker("Time",selection:time,displayedComponents:.hourAndMinute).datePickerStyle(.wheel).labelsHidden()
                     TextField("Alarm label",text:$draft.name)
-                    Toggle("Enabled",isOn:$draft.enabled)
+                    if store.data.alarms?.contains(where:{$0.id == draft.id}) == true { Toggle("Enabled",isOn:$draft.enabled) }
                 }
-                Section("Wake up") {
+                Section {
+                    DisclosureGroup("Repeat · "+draft.summary) {
+                    HStack {
+                        Button("Once") { draft.weekdays = [] }
+                        Spacer()
+                        Button("Weekdays") { draft.weekdays = Set(0...4) }
+                        Spacer()
+                        Button("Daily") { draft.weekdays = Set(0...6) }
+                    }.buttonStyle(.borderless)
+                    ForEach(Wake.labels.indices,id:\.self) { i in
+                        Toggle(Wake.labels[i],isOn:Binding(get:{ draft.weekdays.contains(i) },set:{ on in
+                            if on { draft.weekdays.insert(i) } else { draft.weekdays.remove(i) }
+                        }))
+                    }
+                    }
+                    DisclosureGroup("Sound, snooze & sleep") {
                     Toggle("Gradual wake melody",isOn:Binding(get:{draft.gradual == true},set:{draft.gradual = $0}))
                     if draft.gradual != true {
                     Picker("Sound",selection:$draft.sound) {
@@ -191,19 +206,6 @@ struct AlarmEditor:View {
                         LabeledContent("Bedtime",value:time.addingTimeInterval(-Double((draft.sleepMinutes ?? 480)*60)).formatted())
                     }
                 }
-                Section("Repeat · "+draft.summary) {
-                    HStack {
-                        Button("Once") { draft.weekdays = [] }
-                        Spacer()
-                        Button("Weekdays") { draft.weekdays = Set(0...4) }
-                        Spacer()
-                        Button("Daily") { draft.weekdays = Set(0...6) }
-                    }.buttonStyle(.borderless)
-                    ForEach(Wake.labels.indices,id:\.self) { i in
-                        Toggle(Wake.labels[i],isOn:Binding(get:{ draft.weekdays.contains(i) },set:{ on in
-                            if on { draft.weekdays.insert(i) } else { draft.weekdays.remove(i) }
-                        }))
-                    }
                 }
                 if store.data.alarms?.contains(where:{$0.id == draft.id}) == true {
                     Button("Delete alarm",role:.destructive) { confirm = true }

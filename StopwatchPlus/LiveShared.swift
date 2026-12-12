@@ -59,12 +59,11 @@ struct QuickRun: LiveActivityIntent {
         #if !WIDGET_EXTENSION
         let store = Store.shared
         guard (0...1440).contains(minutes) else { throw CocoaError(.coderInvalidValue) }
-        var s = minutes == 0 ? Session("Quick stopwatch"):Session("\(minutes) min",[Phase("Timer",minutes*60)])
-        if let previous = store.data.sessions.first(where:{ $0.name == s.name && !$0.started && $0.steps.map(\.seconds) == s.steps.map(\.seconds) && $0.rounds == 1 }) {
-            s = previous
-        }
-        s.toggle(Date())
-        store.save(s)
+        if minutes == 0 {
+            var s = store.data.sessions.first { $0.stopwatch && $0.name == "Quick stopwatch" && !$0.started } ?? Session("Quick stopwatch")
+            s.toggle(Date())
+            store.save(s)
+        } else { store.startQuick(minutes*60) }
         await Alerts.shared.finishScheduling()
         await store.liveTask?.value
         #endif

@@ -96,8 +96,8 @@ label{color:var(--ink)}.hero{padding:21px 19px 18px;border-radius:var(--curve);b
 .appearance{padding:15px;border:1px solid var(--line);border-radius:17px;background:var(--panel);margin:9px 0 20px}.appearance .spot{width:14px;height:14px}
 @media(max-width:520px){#app{border-radius:0}}
 @media(max-width:355px){main{padding-left:14px;padding-right:14px}h1{font-size:36px}.hero{padding:16px}.heroName{font-size:17px}.entry{padding-left:9px}.entry .flex{gap:7px}.entry strong{font-size:14px}.badge{width:33px;height:33px}.entry .run{width:34px;height:34px}.entry .mini{min-width:28px}.entry small{font-size:11px}.heroTime{font-size:44px}}
-.wide{width:100%}.left{text-align:left;justify-content:flex-start}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.hero>.wide{padding:14px;min-height:45px}.sheet .card{overflow-wrap:anywhere}.sheet .card .mini{color:var(--sea)}.mini.mint{color:var(--sea)}.join{background:var(--muted-bg);color:var(--sea);height:46px;border-radius:15px}nav button{min-width:0;font-size:10px}.bookmark{margin-left:auto}@media(max-width:360px){footer{padding-left:4px;padding-right:4px}nav button{font-size:9px}.brand{font-size:16px}.circle{width:38px;height:38px}}</style></head>
-<body><div id="app"><main><div class="row between"><div class="brand"><span class="mark"><i></i><i></i><i></i></span>Calico Clock</div><button class="circle bookmark" data-a="saved" aria-label="Saved sessions"></button><button class="circle" data-a="menu" aria-label="History, settings and alerts"></button></div><header><h1></h1><button class="circle" data-a="add" aria-label="Add"></button></header><div id="ring" hidden><div class="card row"><span class="flex cut"></span><button class="pill on" data-a="silence">Dismiss</button></div></div><div id="undo"></div><section id="view"></section></main>
+.wide{width:100%}.left{text-align:left;justify-content:flex-start}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.hero>.wide{padding:14px;min-height:45px}.sheet .card{overflow-wrap:anywhere}.sheet .card .mini{color:var(--sea)}.mini.mint{color:var(--sea)}.join{background:var(--muted-bg);color:var(--sea);height:46px;border-radius:15px}nav button{min-width:0;font-size:10px}.bookmark{margin-left:auto}@media(max-width:360px){footer{padding-left:4px;padding-right:4px}nav button{font-size:9px}.brand{font-size:16px}.circle{width:38px;height:38px}}.quickbar{gap:6px}.quickbar button{justify-content:center;min-height:44px;padding:0 10px;font-size:14px}.mine{margin-top:15px} </style></head>
+<body><div id="app"><main><div class="row between"><div class="brand"><span class="mark"><i></i><i></i><i></i></span>Calico Clock</div><button class="circle bookmark" data-a="saved" aria-label="Saved sessions"></button><button class="circle" data-a="prefs" aria-label="Settings"></button></div><header><h1></h1><button class="circle" data-a="add" aria-label="Add"></button></header><div id="ring" hidden><div class="card row"><span class="flex cut"></span><button class="pill on" data-a="silence">Dismiss</button></div></div><div id="undo"></div><section id="view"></section></main>
 <footer><div id="live" class="strip"></div><nav></nav></footer><div id="overlay"></div></div>
 <script>
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), now=()=>Date.now()/1000, uid=()=>Math.random().toString(36).slice(2), pad=n=>String(n).padStart(2,'0');
@@ -142,10 +142,10 @@ else {if(best)dot(best,146,4,'#ffb670');g.shadowBlur=28;g.shadowColor=sea;line(h
 const face='<div class="face"><canvas width="1080" height="1080"></canvas>';
 function watches(){let s=current(),laps=s.laps,best=laps.reduce((m,x)=>Math.min(m,x.time),Infinity),slow=laps.reduce((m,x)=>Math.max(m,x.time),0);displayBest=best;
 return '<div class="strip">'+d.sessions.filter(watch).map(x=>btn('switch','<i class="spot '+(x.start||s===x?'':'off')+'"></i>'+esc(x.name)+(x.start&&x!==s?'<span data-live="'+x.id+'"></span>':''),'pill '+(s===x?'on':''),x.id)).join('')+'</div>'+face+'<div class="readout"><div class="status">'+(s.start?'LAP '+pad(laps.length+1):live(s)?'PAUSED':'READY')+'</div><div class="numbers"></div><div id="lapline"></div></div></div>'+
-'<div class="row actions">'+(live(s)&&!s.start?btn('reset',icon('reset')+'Reset','glass action',s.id):'<button class="glass action" data-a="lap" '+(s.start?'':'disabled')+'>'+icon('lap')+'Lap</button>')+
+'<div class="row actions">'+(live(s)&&!s.start?btn('reset',icon('reset')+'Reset','glass action',s.id):s.start?btn('lap',icon('lap')+'Lap','glass action',s.id):'')+
 btn('run',icon(s.start?'pause':'play')+(s.start?'Pause':live(s)?'Resume':'Start'),'action '+(s.start?'pause':'solid'),s.id)+'</div>'+
 saveActions(s)+'<div class="row"><h2 class="flex">Laps</h2>'+(laps.length?'<b class="best">Best &nbsp;'+fmt(best,true)+'</b>':'')+btn('options',icon('tune'),'mini',s.id,'Stopwatch options')+'</div>'+
-(!laps.length?'<div class="empty">Tap Lap while running to record a split.</div>':'<div class="lap cap rule"><span>Lap</span><span>Lap time</span><span>Total</span></div>'+laps.map((l,i)=>btn('label','<span class="cut">'+esc(l.label||pad(i+1))+'</span><span style="color:'+(l.time===best?colors[0]:l.time===slow?colors[2]:'var(--ink)')+'">'+fmt(l.time,true)+'</span><span class="muted">'+fmt(l.at,true)+'</span>','lap rule',i)).reverse().join(''))}
+(!laps.length?'':'<div class="lap cap rule"><span>Lap</span><span>Lap time</span><span>Total</span></div>'+laps.map((l,i)=>btn('label','<span class="cut">'+esc(l.label||pad(i+1))+'</span><span style="color:'+(l.time===best?colors[0]:l.time===slow?colors[2]:'var(--ink)')+'">'+fmt(l.time,true)+'</span><span class="muted">'+fmt(l.at,true)+'</span>','lap rule',i)).reverse().join(''))}
 
 let focusID=null;
 function dur(n){return n%3600===0?n/3600+'h':n%60===0?n/60+'m':n<60?n+'s':fmt(n)}
@@ -155,17 +155,18 @@ let strokes=Array.from({length:37},(_,i)=>'<path d="M'+xy(i/36,46)+'L'+xy(i/36,i
 return '<svg viewBox="0 0 100 100" stroke="#ff9568" stroke-width="1.7">'+strokes+'<path d="M'+xy(f,-6)+'L'+xy(f,35)+'" stroke-width="2.6"/><circle cx="50" cy="50" r="3" fill="#ff9568"/></svg><b>'+Math.ceil(f*100)+'%</b>'}
 function timerList(){return d.sessions.filter(s=>!watch(s)&&(folder==='All'||folder===s.folder))}
 function heroTimer(){let items=timerList();return items.find(x=>x.id===focusID)||items[0]}
+function quick(n){let name=n%60?fmt(n):n/60+' min';let x=d.sessions.find(a=>a.autoQuick&&!live(a)&&a.name===name&&a.steps[0][1]===n);if(!x){x=make(name,[['Quick',n]]);x.autoQuick=true;d.sessions.push(x)}x.start=now();focusID=x.id;folder='All'}
 function timers(){
 let all=d.sessions.filter(s=>!watch(s)),folders=[...new Set(['All',...all.map(s=>s.folder).filter(Boolean)])];if(!folders.includes(folder))folder='All';
 let s=heroTimer(),hero='';
 if(s){let p=position(s),id=s.id,multi=s.rounds*s.steps.length>1;
 hero='<div class="hero"><div class="row between heroTop"><span><i class="spot"></i>'+(s.event?'EVENT':multi?'INTERVALS':'COUNTDOWN')+'</span><span>'+(s.start>now()?'SCHEDULED':p.done?'FINISHED':s.start?'RUNNING':live(s)?'PAUSED':'READY')+'</span></div><div class="row heroMid"><div class="flex"><div class="heroName cut">'+esc(s.name)+'</div><div class="heroTime"></div><div class="heroNote"></div></div><div class="gauge"></div></div>'+
-(s.start>now()?btn('reset','Cancel scheduled start','wide',id):!s.event||p.done?'<div class="row">'+btn(p.done?'again':'run',icon(p.done?s.event?'check':'reset':s.start?'pause':'play')+(p.done?s.event?'Dismiss':'Restart':s.start?'Pause':s.bank?'Resume':'Start'),'action solid',id)+(s.event?'':live(s)?btn('reset',icon('reset'),'circle',id,'Reset'):'<button disabled class="circle" aria-label="Reset">'+icon('reset')+'</button>')+'</div>':'')+
-(live(s)&&s.start<=now()&&!p.done&&!s.event?'<div class="row between gap">'+btn('less','−15s','mini',id)+btn('more','+1m','mini',id)+(multi?btn('skip','Skip','mini',id):'')+btn('reset','Cancel','mini',id)+'</div>':'')+'</div>'}
-return hero+saveActions(s)+'<div class="row between mine"><h2>My timers</h2>'+btn('add',icon('add')+'New timer')+'</div><div class="saved">'+timerList().map(x=>{
+(s.start>now()?btn('reset','Cancel scheduled start','wide',id):!s.event||p.done?'<div class="row">'+btn(p.done?'again':'run',icon(p.done?s.event?'check':'reset':s.start?'pause':'play')+(p.done?s.event?'Dismiss':'Restart':s.start?'Pause':s.bank?'Resume':'Start'),'action solid',id)+(s.event?'':live(s)?btn('reset',icon('reset'),'circle',id,'Reset'):'')+'</div>':'')+
+(live(s)&&s.start<=now()&&!p.done&&!s.event?'<div class="row between gap">'+btn('less','−15s','mini',id)+btn('more','+1m','mini',id)+(multi?btn('skip','Skip','mini',id):'')+'</div>':'')+'</div>'}
+return hero+saveActions(s)+'<div class="row gap quickbar">'+[1,5,10,15].map(n=>btn('quick',n+'m','pill flex',n,'Start '+n+' minute timer')).join('')+btn('digits','#','pill','','Enter duration')+'</div><div class="row between mine"><h2 class="flex cut">'+esc(folder==='All'?'My timers':folder)+'</h2>'+btn('groups',icon('menu'),'mini','','Timer groups and folders')+btn('add',icon('add')+'New timer')+'</div><div class="saved">'+timerList().map(x=>{
 let p=position(x),id=x.id,multi=x.rounds*x.steps.length>1,k=x.event?'date':multi?'pulse':x.name==='Tea steep'?'tea':'focus';
 return '<div id="s'+id+'" class="entry '+(s===x?'chosen':'')+'">'+btn('selectTimer','<span class="badge" style="--mark:'+['#a94d1c','#235c49','#604794','#3663a6','#a53d6a'][x.color]+'">'+icon(k)+'</span><span class="copy"><strong>'+esc(x.name)+'</strong><small></small></span>','flex',id)+
-((!x.event||p.done)&&x.start<=now()?btn(p.done?'again':'run',icon(p.done?x.event?'check':'reset':x.start?'pause':'play'),'circle run',id,p.done?x.event?'Dismiss':'Restart':x.start?'Pause':'Start'):'')+btn('options',icon('menu'),'mini',id,'Timer options')+'</div>'}).join('')+'</div>'+btn('together',icon('Timers')+'Finish Together','join wide gap')+'<div class="row between tools">'+btn('folders',icon('folder')+esc(folder==='All'?'Folders':folder))+btn('shortcuts',icon('bolt')+'Quick start')+'</div>'}
+((!x.event||p.done)&&x.start<=now()?btn(p.done?'again':'run',icon(p.done?x.event?'check':'reset':x.start?'pause':'play'),'circle run',id,p.done?x.event?'Dismiss':'Restart':x.start?'Pause':'Start'):'')+btn('options',icon('menu'),'mini',id,'Timer options')+'</div>'}).join('')+'</div>'}
 function updateTimers(t){
 let s=heroTimer();if(!s)return;
 let p=position(s,t),multi=s.rounds*s.steps.length>1,readout=p.done&&s.overtime?'+'+fmt(Math.floor(p.e-p.total)):fmt(!live(s)?p.total:p.left);
@@ -251,12 +252,13 @@ form('Alarm',field('name','Name',a.name)+field('time','Time',a.time,'time')+chec
 Object.assign(a,{name:v.name.trim(),time:v.time,on:!!v.on,days:weekdays.map((_,i)=>i).filter(i=>v['day'+i])});a.next=nextAlarm(a);
 if(!d.alarms.includes(a))d.alarms.push(a);
 d.alarms.sort((a,b)=>a.time.localeCompare(b.time))})}
-function saveActions(s){return s&&live(s)&&s.start<=now()?'<div class="row between gap">'+btn('keep',icon('bookmark')+'Save session','mini mint',s.id)+btn('saved','Saved','mini mint')+'</div>':''}
-function record(s){
+function saveActions(s){return s&&live(s)&&s.start<=now()?'<div class="row between gap">'+btn('instant',icon('bookmark')+'Save session','mini mint',s.id)+btn('keep','With notes','mini mint',s.id)+'</div>':''}
+function record(s,instant=false){
 let p=position(s),time=watch(s)||s.overtime?p.e:Math.min(p.e,p.total);
 let snap={id:uid(),date:Date.now(),type:watch(s)?'Stopwatch':'Timer',elapsed:time,plan:watch(s)?0:p.total,laps:structuredClone(s.laps)};
+if(instant){d.saved.unshift({...snap,name:s.name,notes:''});return}
 form('Save session',field('name','Name',s.name)+'<div class="card">'+snap.type+' · '+fmt(snap.elapsed,true)+'<br><small>'+new Date(snap.date).toLocaleString()+'</small></div>'+field('notes','Notes','','text','')+'<small>Saving keeps a separate copy. Your session stays unchanged.</small>',v=>d.saved.unshift({...snap,name:v.name.trim(),notes:v.notes}))}
-function savedList(){modal('Saved sessions','<p class="muted">These records stay here when automatic history is cleared.</p>'+(!d.saved.length?'<div class="empty">Tap Save session on a stopwatch or timer.</div>':d.saved.map(r=>'<div class="card"><b>'+esc(r.name)+'</b><p>'+r.type+' · '+fmt(r.elapsed,true)+'</p><small>'+new Date(r.date).toLocaleString()+(r.plan?' · Planned '+fmt(r.plan):'')+'</small>'+r.laps.map((l,i)=>'<p>'+esc(l.label||'Lap '+(i+1))+' · '+fmt(l.time,true)+' · '+fmt(l.at,true)+'</p>').join('')+'<p class="gap">'+esc(r.notes||'')+'</p>'+btn('eraseSaved','Delete','mini',r.id)+'</div>').join('')))}
+function savedList(){modal('Saved sessions',item('history',icon('reset')+'History')+(!d.saved.length?'<div class="empty">Tap Save session on a stopwatch or timer.</div>':d.saved.map(r=>'<div class="card"><b>'+esc(r.name)+'</b><p>'+r.type+' · '+fmt(r.elapsed,true)+'</p><small>'+new Date(r.date).toLocaleString()+(r.plan?' · Planned '+fmt(r.plan):'')+'</small>'+r.laps.map((l,i)=>'<p>'+esc(l.label||'Lap '+(i+1))+' · '+fmt(l.time,true)+' · '+fmt(l.at,true)+'</p>').join('')+'<p class="gap">'+esc(r.notes||'')+'</p>'+btn('eraseSaved','Delete','mini',r.id)+'</div>').join('')))}
 function planFinish(){
 let ready=d.sessions.filter(s=>!watch(s)&&!live(s)&&!s.event);
 if(ready.length<2)return modal('Finish Together','<p>Reset or add timers so at least two are ready.</p>');
@@ -281,6 +283,7 @@ const item=(k,name,i='')=>btn(k,name,'item',i);
 switch(a){
 case 'close':return closeModal();
 case 'menu':return modal('Calico Clock',item('saved',icon('bookmark')+'Saved sessions')+item('history',icon('reset')+'History')+item('prefs',icon('tune')+'Settings')+'<p class="muted gap">Interactive preview · 0.2.1</p><p class="muted gap">Lock Screen and Dynamic Island controls require an iOS build with the Live Activity extension.</p><p class="muted gap">Keep this page open for alerts. Sessions are stored in this browser when local storage is available.</p>');
+case 'instant':record(s,true);b.textContent='✓ Saved';b.disabled=true;persist();setTimeout(()=>{b.disabled=false;b.textContent='Save session'},2000);return;
 case 'keep':return record(s);
 case 'saved':return savedList();
 case 'eraseSaved':return modal('Delete this saved session?',item('confirmErase','Delete',id));
@@ -320,8 +323,10 @@ case 'lap':{let w=current();if(w.start){let at=elapsed(w,t);w.laps.push({at,time
 case 'label':{let l=current().laps[+id];return form('Lap label',field('label','Name',l.label||'','text',''),v=>l.label=v.label)}
 case 'selectTimer':focusID=id;$('main').scrollTop=0;break;
 case 'folders':return modal('Folders',[...new Set(['All',...d.sessions.filter(x=>!watch(x)).map(x=>x.folder).filter(Boolean)])].map(v=>item('folder',esc(v),v)).join(''));
+case 'groups':return modal('Timer options',item('together',icon('Timers')+'Finish Together')+item('folders',icon('folder')+'Folders'));
+case 'digits':return form('Quick timer','<label>Minutes and seconds<input autofocus name="digits" inputmode="numeric" placeholder="1530 for 15 min 30 sec" required pattern="[0-9]{1,6}"></label>',v=>{let n=Number(v.digits);if(!n||n%100>=60||Math.floor(n/100)%100>=60){alert('Enter a valid duration.');return false}quick(Math.floor(n/10000)*3600+(Math.floor(n/100)%100)*60+n%100)});
 case 'shortcuts':return modal('Quick start',[1,5,10,15].map(n=>item('quick',n+' min',n)).join(''));
-case 'quick':{let x=make(id+' min',[['Quick',+id*60]]);x.start=t;focusID=x.id;d.sessions.unshift(x);folder='All'}break;
+case 'quick':quick(+id*60);break;
 case 'folder':folder=id;break;
 case 'skip':case 'more':case 'less':{if(undo?.s.id===id)undo=null;let p=position(s,t);if(!p.done)s.mods[p.i]=(s.mods[p.i]||0)+(a==='skip'?-p.left:a==='more'?60:Math.max(-15,Math.min(0,1-p.left)))}break;
 case 'template':{let x=[[[['Focus',1500],['Break',300]],4],[[['Work',20],['Rest',10]],8],[[['Move',60]],10]][+id];$('#steps').innerHTML=x[0].map(p=>stepRow(...p)).join('');$('[name=rounds]').value=x[1];return}
@@ -336,6 +341,6 @@ case 'back':c.value=c.prev;delete c.prev;break}
 closeModal();render();
 if(page===2&&['jump','quick','folder'].includes(a))$('main').scrollTop=0
 });
-$('[data-a=saved]').innerHTML=icon('bookmark');$('[data-a=menu]').innerHTML=icon('bell');$('header [data-a=add]').innerHTML=icon('add');
+$('[data-a=saved]').innerHTML=icon('bookmark');$('[data-a=prefs]').innerHTML=icon('tune');$('header [data-a=add]').innerHTML=icon('add');
 render();requestAnimationFrame(frame);
 </script></body></html>

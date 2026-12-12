@@ -34,16 +34,32 @@ extension Record {
 }
 
 struct SaveButton:View {
+    @EnvironmentObject var store:Store
+    @State private var saved = false
     let session:Session
     @Binding var sheet:Sheet?
     var body:some View {
         HStack {
-            Button("Save session",systemImage:"bookmark") {
-                sheet = .save(session.snapshot(at:Date()))
-            }
+            Button(saved ? "Saved" : "Save session",systemImage:saved ? "checkmark":"bookmark") {
+                let original = store.data.saved
+                store.data.keep(session.snapshot(at:Date()))
+                store.persist()
+                if store.storageError { store.data.saved = original; return }
+                store.syncSaved()
+                store.pulse()
+                saved = true
+            }.disabled(saved)
             Spacer()
-            Button("Saved",systemImage:"bookmark.fill") { sheet = .saved }
-        }.font(.subheadline.weight(.semibold)).foregroundStyle(sea).frame(minHeight:36)
+            Button {
+                sheet = .save(session.snapshot(at:Date()))
+            } label: { Image(systemName:"square.and.pencil").frame(width:44,height:44) }.accessibilityLabel("Save with notes")
+        }.task(id:saved) {
+            guard saved else { return }
+            try? await Task.sleep(for:.seconds(2))
+            if !Task.isCancelled { saved = false }
+        }.id(session.id)
+        .padding(.horizontal,4)
+        .font(.subheadline.weight(.semibold)).foregroundStyle(sea).frame(minHeight:44)
     }
 }
 
@@ -91,6 +107,7 @@ struct SaveEditor:View {
 struct SavedList:View {
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
+    @State private var history = false
     @State private var deletion:Record?
     @State private var search = ""
     var shown:[Record] {
@@ -128,6 +145,8 @@ struct SavedList:View {
             }
             .searchable(text:$search,prompt:"Names, tags and notes")
             .navigationTitle("Saved sessions")
+            .sheet(isPresented:$history) { History() }
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("History") { history = true } } }
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Delete saved session?",isPresented:Binding(get:{deletion != nil},set:{ if !$0 {deletion = nil} }),presenting:deletion) { item in
                 Button("Delete "+item.name,role:.destructive) {

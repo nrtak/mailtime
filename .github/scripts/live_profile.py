@@ -31,6 +31,17 @@ def ensure(key, output):
     candidates = api(key, "profiles", {"filter[name]": profile_name,
                                       "filter[profileState]": "ACTIVE", "filter[profileType]": "IOS_APP_STORE"})
     if not candidates:
+        # Accept an existing manually issued distribution profile for this extension.
+        assigned = api(key, "bundleIds/" + bundle["id"] + "/profiles", {"limit": 100})
+        for row in assigned:
+            attr = row["attributes"]
+            if attr["profileType"] != "IOS_APP_STORE" or attr["profileState"] != "ACTIVE":
+                continue
+            cert_rows = api(key, "profiles/" + row["id"] + "/certificates")
+            if any(c["id"] == cert["id"] for c in cert_rows):
+                candidates.append(row)
+                break
+    if not candidates:
         profile = api(key, "profiles", post={"data": {
             "type": "profiles", "attributes": {"name": profile_name, "profileType": "IOS_APP_STORE"},
             "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle["id"]}},

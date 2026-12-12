@@ -198,12 +198,14 @@ struct Preferences: View {
                     LabeledContent("Layout",value:"Classic")
                 }
                 Section("Preferences") {
+                if store.liveSupported {
                 Toggle("Live Activities",isOn:Binding(get:{store.data.showLive ?? true},set:{ enabled in
                     store.data.showLive = enabled
                     store.persist()
                     store.syncActivities()
                 }))
                 Text("Show session names and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
+                }
                 Toggle("24-hour clock",isOn:$store.data.use24)
                 Toggle("Keep screen awake",isOn:$store.data.stayAwake)
                 Toggle("Haptics",isOn:$store.data.haptics)

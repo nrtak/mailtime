@@ -22,6 +22,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Select app-only packaging when explicitly requested
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[app-only]')
+        run: python3 .github/scripts/core_build.py
       - name: Verify SDK and run native tests
         shell: bash
         run: |
@@ -50,6 +53,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Select app-only packaging when explicitly requested
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[app-only]')
+        run: python3 .github/scripts/core_build.py
       - name: Sign and upload to App Store Connect
         shell: bash
         env:
@@ -186,13 +192,16 @@ jobs:
           PY
             )
             export SIGNING_CERTIFICATE
-            python3 -B .github/scripts/live_profile.py "$key" "$signing_dir/live.mobileprovision" > "$signing_dir/live.txt"
-            live_uuid=$(sed -n '1p' "$signing_dir/live.txt")
-            LIVE_PROFILE=$(sed -n '2p' "$signing_dir/live.txt")
-            export LIVE_PROFILE
-            if [[ ! -f "$profiles/$live_uuid.mobileprovision" ]]; then
-              live_copy="$profiles/$live_uuid.mobileprovision"
-              cp "$signing_dir/live.mobileprovision" "$live_copy"
+            export LIVE_PROFILE=""
+            if /usr/libexec/PlistBuddy -c "Print :NSSupportsLiveActivities" StopwatchPlus/Info.plist 2>/dev/null | grep -qx true; then
+              python3 -B .github/scripts/live_profile.py "$key" "$signing_dir/live.mobileprovision" > "$signing_dir/live.txt"
+              live_uuid=$(sed -n '1p' "$signing_dir/live.txt")
+              LIVE_PROFILE=$(sed -n '2p' "$signing_dir/live.txt")
+              export LIVE_PROFILE
+              if [[ ! -f "$profiles/$live_uuid.mobileprovision" ]]; then
+                live_copy="$profiles/$live_uuid.mobileprovision"
+                cp "$signing_dir/live.mobileprovision" "$live_copy"
+              fi
             fi
             archive_signing=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$SIGNING_CERTIFICATE" "APP_PROFILE=$PROFILE_NAME" "LIVE_PROFILE=$LIVE_PROFILE")
           fi
@@ -210,7 +219,9 @@ jobs:
                          "manageAppVersionAndBuildNumber": False}
               if os.environ["PROFILE_UUID"]:
                   options.update(signingStyle="manual", signingCertificate=os.environ["SIGNING_CERTIFICATE"],
-                                 provisioningProfiles={"com.zenmail.emailclient": os.environ["PROFILE_NAME"], "com.zenmail.emailclient.live": os.environ["LIVE_PROFILE"]})
+                                 provisioningProfiles={"com.zenmail.emailclient": os.environ["PROFILE_NAME"]})
+                  if os.environ.get("LIVE_PROFILE"):
+                      options["provisioningProfiles"]["com.zenmail.emailclient.live"] = os.environ["LIVE_PROFILE"]
               plistlib.dump(options, out)
           PY
           xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \

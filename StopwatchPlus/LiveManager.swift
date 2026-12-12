@@ -2,7 +2,9 @@ import Foundation
 import ActivityKit
 
 extension Store {
+    var liveSupported: Bool { Bundle.main.object(forInfoDictionaryKey:"NSSupportsLiveActivities") as? Bool == true }
     func syncActivities() {
+        guard liveSupported else { return }
         let previous = liveTask
         liveTask = Task { @MainActor in
             await previous?.value

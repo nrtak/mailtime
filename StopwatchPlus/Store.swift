@@ -71,7 +71,10 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     var liveTask: Task<Void,Never>?
     @Published var liveWarning:String?
     private var waitingIDs = Set<UUID>()
-    @Published var data = Ledger()
+    @Published var expanded:DisplayTarget?
+    @Published var data = Ledger() {
+        didSet { Look.current = Look(data.theme,data.accent) }
+    }
     @Published var alarmBusy = false
     @Published var alarmMessage: String?
     @Published var alertMessage: String?
@@ -80,6 +83,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private let file = URL.applicationSupportDirectory.appending(path:"stopwatch-plus.json")
     private var blocked = false
     init() {
+        defer { Look.current = Look(data.theme,data.accent) }
         UNUserNotificationCenter.current().delegate = Alerts.shared
         if FileManager.default.fileExists(atPath:file.path) {
             do { data = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:file)) }

@@ -29,6 +29,7 @@ struct Clocks: View {
             let m = cal.component(.minute,from:now)
             let s = cal.component(.second,from:now)
             VStack(spacing:13) {
+                Expand(id:nil)
                 Dial(seconds:Double(h*3600+m*60+s),clock:true).frame(maxWidth:262)
                 Text(clockText(now,.current,store.data.use24,seconds:true)).digits(38)
                 Text(now.formatted(date:.complete,time:.omitted)).font(.subheadline).foregroundStyle(dim)
@@ -87,7 +88,7 @@ struct Counters:View {
     var body:some View {
         VStack(spacing:18) {
             if store.data.counters.isEmpty { Button("Add counter") { sheet = .counter(Tally("")) }.foregroundStyle(sea) }
-            ForEach(store.data.counters) { counter in
+            ForEach(store.data.counters.sorted { $0.favorite == true && $1.favorite != true }) { counter in
                 VStack(spacing:12) {
                     HStack {
                         Text(counter.name).font(.headline)
@@ -96,6 +97,9 @@ struct Counters:View {
                             Image(systemName:"arrow.uturn.backward").frame(width:44,height:44)
                         }.disabled(counter.previous == nil).accessibilityLabel("Undo")
                         Menu {
+                            Button(counter.favorite == true ? "Unpin":"Pin to top",systemImage:"star") {
+                                change(counter.id) { $0.favorite = $0.favorite != true }
+                            }
                             Button("Edit") { sheet = .counter(counter) }
                             Button("Reset") { change(counter.id) { $0.set(0) } }
                             Button("Delete",role:.destructive) { deletion = counter }

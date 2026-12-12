@@ -53,6 +53,7 @@ struct Watches: View {
                     store.change(s) { $0.toggle(Date()) }
                 }
             }
+            GhostPanel(session:s)
             if s.started { SaveButton(session:s,sheet:$sheet) }
             HStack {
                 Text("Laps").font(.title3.bold())
@@ -110,3 +111,46 @@ func report(_ name:String,_ splits:[Split]) -> String {
     }
     return lines.joined(separator:"\n")
 }
+
+
+struct GhostPanel:View {
+    @EnvironmentObject var store:Store
+    let session:Session
+    var body:some View {
+        let candidates = (store.data.saved ?? []).filter { $0.action == "Stopwatch" }
+        let match = candidates.first { $0.id == session.ghost }
+        HStack {
+            Menu {
+                Button("Off") { store.change(session) { $0.ghost = nil } }
+                if candidates.isEmpty { Text("Save a stopwatch session first.") }
+                ForEach(candidates) { r in
+                    Button(r.name+" · "+display(r.duration,fractions:true)+" · "+r.date.formatted()) {
+                        store.change(session) { $0.ghost = r.id }
+                    }
+                }
+            } label: { Label(match?.name ?? "Ghost stopwatch",systemImage:"figure.run").lineLimit(1) }
+            Spacer()
+            Expand(id:session.id)
+        }.foregroundStyle(sea)
+        if let r = match {
+            TimelineView(.periodic(from:.now,by:0.1)) { tick in
+                let index = session.splits.count
+                let goal = index < r.splits.count ? r.splits[index].stamp:r.duration
+                let delta = session.elapsed(tick.date)-goal
+                VStack(alignment:.leading,spacing:6) {
+                    Text(index < r.splits.count ? "Split \(index+1) target":"Finish target").font(.caption.bold())
+                    HStack {
+                        Text(display(goal,fractions:true))
+                        Spacer()
+                        Text(display(abs(delta),fractions:true)+(delta > 0 ? " over":" left"))
+                    }.monospacedDigit()
+                    if index > 0 && index <= r.splits.count {
+                        let gap = session.splits[index-1].stamp-r.splits[index-1].stamp
+                        Text("Split \(index) · "+display(abs(gap),fractions:true)+(gap > 0 ? " behind":gap == 0 ? " tied":" ahead")).font(.caption)
+                    }
+                }.panel()
+            }
+        }
+    }
+}
+

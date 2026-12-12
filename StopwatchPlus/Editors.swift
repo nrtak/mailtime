@@ -67,6 +67,13 @@ struct Editor: View {
                                 if draft.steps.count > 1 { EditButton() }
                             }.buttonStyle(.borderless)
                             Stepper("Rounds   \(draft.rounds)",value:$draft.rounds,in:1...64)
+                            if draft.rounds > 1 {
+                                Stepper("Break between rounds · "+display(Double(draft.rest ?? 0)),value:Binding(get:{draft.rest ?? 0},set:{draft.rest = $0}),in:0...3600,step:5)
+                            }
+                            if draft.count > 1 {
+                                Toggle("Time budget",isOn:Binding(get:{ draft.budget == true },set:{ draft.budget = $0 }))
+                                if draft.budget == true { Text("Tap Done early to divide spare time evenly among all remaining steps, including breaks.").font(.caption) }
+                            }
                             Text("Total   "+display(draft.total)).monospacedDigit()
                             Toggle("Count up after finishing",isOn:$draft.overtime)
                         }
@@ -188,14 +195,17 @@ struct Preferences: View {
         NavigationStack {
             Form {
                 Section("Appearance") {
-                    HStack {
-                        Label("Theme",systemImage:"paintpalette")
-                        Spacer()
-                        Circle().fill(pine).frame(width:16,height:16)
-                        Circle().fill(orange).frame(width:16,height:16)
-                        Text("Light").foregroundStyle(dim)
+                    Picker("Theme",selection:Binding(get:{store.data.theme ?? "Classic"},set:{store.data.theme = $0; store.persist()})) {
+                        ForEach(Look.names,id:\.self) { Text($0) }
                     }
-                    LabeledContent("Layout",value:"Classic")
+                    if store.data.theme == "OLED" {
+                        Picker("Accent",selection:Binding(get:{store.data.accent ?? 0},set:{store.data.accent = $0; store.persist()})) {
+                            ForEach(Look.accents.indices,id:\.self) { i in Text(["Coral","Mint","Sky","Gold","Lilac"][i]).tag(i) }
+                        }
+                    }
+                    Picker("Full screen",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
+                        ForEach(["Digital","Analog","Circular","Minimal"],id:\.self) { Text($0) }
+                    }
                 }
                 Section("Preferences") {
                 if store.liveSupported {
@@ -206,6 +216,7 @@ struct Preferences: View {
                 }))
                 Text("Show session names and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
                 }
+                Toggle("Confirm before turning off repeats",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()}))
                 Toggle("24-hour clock",isOn:$store.data.use24)
                 Toggle("Keep screen awake",isOn:$store.data.stayAwake)
                 Toggle("Haptics",isOn:$store.data.haptics)

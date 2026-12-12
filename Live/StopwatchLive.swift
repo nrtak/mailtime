@@ -36,7 +36,13 @@ private struct LiveButtons: View {
     }
 }
 
-@main struct StopwatchLive:Widget {
+@main struct PlusWidgets:WidgetBundle {
+    var body:some Widget {
+        StopwatchLive()
+        QuickWidget()
+    }
+}
+struct StopwatchLive:Widget {
     var body:some WidgetConfiguration {
         ActivityConfiguration(for:RunAttributes.self) { context in
             VStack(alignment:.leading,spacing:9) {
@@ -73,3 +79,30 @@ private struct LiveButtons: View {
         }
     }
 }
+
+
+private struct QuickEntry:TimelineEntry { let date = Date() }
+private struct QuickProvider:TimelineProvider {
+    func placeholder(in context:Context) -> QuickEntry { QuickEntry() }
+    func getSnapshot(in context:Context,completion:@escaping (QuickEntry)->Void) { completion(QuickEntry()) }
+    func getTimeline(in context:Context,completion:@escaping (Timeline<QuickEntry>)->Void) {
+        completion(Timeline(entries:[QuickEntry()],policy:.never))
+    }
+}
+struct QuickWidget:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"StopwatchPlusQuickStart",provider:QuickProvider()) { _ in
+            VStack(spacing:8) {
+                Label("Quick start",systemImage:"bolt.fill").font(.caption.bold())
+                Button(intent:QuickRun(0)) { Label("Start",systemImage:"stopwatch").frame(maxWidth:.infinity) }
+                    .buttonStyle(.borderedProminent).tint(coral).foregroundStyle(.black)
+                HStack {
+                    ForEach([5,15],id:\.self) { n in
+                        Button(intent:QuickRun(n)) { Text("\(n)m").bold() }
+                    }
+                }.buttonStyle(.bordered)
+            }.containerBackground(for:.widget) { Color(red:0.12,green:0.19,blue:0.17) }.foregroundStyle(.white)
+        }.configurationDisplayName("Quick start").description("Start a stopwatch or timer.").supportedFamilies([.systemSmall])
+    }
+}
+

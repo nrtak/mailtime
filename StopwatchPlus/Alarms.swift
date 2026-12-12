@@ -9,6 +9,19 @@ struct Wake: Identifiable, Codable {
     var minute = 0
     var weekdays: Set<Int> = []
     var enabled = true
+    var snooze:Int?
+    var sleepMinutes:Int?
+    var sound:Tone?
+    func next(_ now:Date, calendar:Calendar = .current) -> Date? {
+        guard enabled else { return nil }
+        var date = now
+        for _ in 0..<8 {
+            guard let t = calendar.nextDate(after:date,matching:DateComponents(hour:hour,minute:minute,second:0),matchingPolicy:.nextTime) else { return nil }
+            if weekdays.isEmpty || weekdays.contains((calendar.component(.weekday,from:t)+5)%7) { return t }
+            date = t
+        }
+        return nil
+    }
 
     static let days: [Locale.Weekday] = [.monday,.tuesday,.wednesday,.thursday,.friday,.saturday,.sunday]
     static let labels = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
@@ -64,10 +77,15 @@ extension Store {
                     return false
                 }
                 let title: LocalizedStringResource = "\(item.name)"
-                let alert = AlarmPresentation.Alert(title:title)
+                let delay = item.snooze ?? 0
+                let alert = delay == 0 ? AlarmPresentation.Alert(title:title):
+                    AlarmPresentation.Alert(title:title,secondaryButton:AlarmButton(text:"Snooze",textColor:.white,systemImageName:"zzz"),secondaryButtonBehavior:.countdown)
                 let attributes = AlarmAttributes(presentation:AlarmPresentation(alert:alert),
                                                  metadata:WakeMetadata(),tintColor:orange)
-                let config = AlarmManager.AlarmConfiguration<WakeMetadata>.alarm(schedule:item.schedule,attributes:attributes)
+                let config = AlarmManager.AlarmConfiguration<WakeMetadata>(
+                    countdownDuration:delay > 0 ? .init(preAlert:nil,postAlert:Double(delay*60)):nil,
+                    schedule:item.schedule,attributes:attributes,
+                    sound:item.sound.map { .named($0.rawValue+".wav") } ?? .default)
                 _ = try await manager.schedule(id:item.id,configuration:config)
             } else if manager.authorizationState == .authorized {
                 if try manager.alarms.contains(where:{$0.id == item.id}) {
@@ -92,8 +110,10 @@ extension Store {
 struct Alarms: View {
     @EnvironmentObject var store:Store
     @Binding var sheet:Sheet?
+    @State private var pending:Wake?
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
+            NextWake()
             if let error = store.alarmMessage {
                 Text(error).font(.subheadline)
                 Button("Open iOS Settings") {
@@ -121,11 +141,15 @@ struct Alarms: View {
                     Toggle(alarm.name,isOn:Binding(get:{alarm.enabled},set:{ new in
                         var copy = alarm
                         copy.enabled = new
-                        Task { _ = await store.applyAlarm(copy) }
+                        if !new && !alarm.weekdays.isEmpty && store.data.confirmOff == true { pending = copy }
+                        else { Task { _ = await store.applyAlarm(copy) } }
                     })).labelsHidden().toggleStyle(.switch)
                 }.panel().disabled(store.alarmBusy)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
+            .confirmationDialog("Turn off repeating alarm?",isPresented:Binding(get:{pending != nil},set:{if !$0 { pending = nil }}),presenting:pending) { item in
+                Button("Turn off "+item.name,role:.destructive) { Task { _ = await store.applyAlarm(item) } }
+            }
     }
 }
 
@@ -147,6 +171,19 @@ struct AlarmEditor:View {
                     DatePicker("Time",selection:time,displayedComponents:.hourAndMinute).datePickerStyle(.wheel).labelsHidden()
                     TextField("Alarm label",text:$draft.name)
                     Toggle("Enabled",isOn:$draft.enabled)
+                }
+                Section("Wake up") {
+                    Picker("Sound",selection:$draft.sound) {
+                        Text("System").tag(Optional<Tone>.none)
+                        ForEach([Tone.bell,.pulse,.chime],id:\.self) { tone in Text(tone.rawValue).tag(Optional(tone)) }
+                    }
+                    Stepper((draft.snooze ?? 0) == 0 ? "Snooze off":"Snooze · \(draft.snooze ?? 0) min",
+                            value:Binding(get:{draft.snooze ?? 0},set:{draft.snooze = $0}),in:0...30)
+                    Stepper("Sleep goal · "+display(Double((draft.sleepMinutes ?? 480)*60)),
+                            value:Binding(get:{draft.sleepMinutes ?? 480},set:{draft.sleepMinutes = $0}),in:60...840,step:15)
+                    if let time = draft.next(Date()) {
+                        LabeledContent("Bedtime",value:time.addingTimeInterval(-Double((draft.sleepMinutes ?? 480)*60)).formatted())
+                    }
                 }
                 Section("Repeat · "+draft.summary) {
                     HStack {
@@ -185,3 +222,26 @@ struct AlarmEditor:View {
         Task { if await store.applyAlarm(draft,delete:delete) { dismiss() } }
     }
 }
+
+
+struct NextWake:View {
+    @EnvironmentObject var store:Store
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:1)) { tick in
+            let alarms = store.data.alarms ?? []
+            let dates = alarms.compactMap { alarm in alarm.next(tick.date).map { ($0,alarm) } }
+            if let (next,alarm) = dates.min(by:{ $0.0 < $1.0 }) {
+                VStack(alignment:.leading,spacing:8) {
+                    Label("NEXT · "+alarm.name,systemImage:"alarm.fill").font(.caption.bold()).foregroundStyle(orange)
+                    Text(display(next.timeIntervalSince(tick.date))).digits(48)
+                    Text(next.formatted())
+                    let bed = next.addingTimeInterval(-Double((alarm.sleepMinutes ?? 480)*60))
+                    Text(bed > tick.date ? "Bedtime · "+bed.formatted():"Start sleeping now for up to "+display(next.timeIntervalSince(tick.date)))
+                        .font(.subheadline)
+                }.padding(20).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
+                    .background(pine,in:RoundedRectangle(cornerRadius:24))
+            }
+        }
+    }
+}
+

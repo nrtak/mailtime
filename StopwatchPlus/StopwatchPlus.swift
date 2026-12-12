@@ -2,14 +2,39 @@ import SwiftUI
 import UIKit
 import AlarmKit
 
-let sea = Color(red:0.12,green:0.34,blue:0.28)
-let orange = Color(red:1.0,green:0.54,blue:0.35)
-let pine = Color(red:0.12,green:0.19,blue:0.17)
-let palette: [Color] = [orange,sea,Color(red:0.36,green:0.29,blue:0.56),Color.blue,Color.pink]
-let ink = Color(red:0.12,green:0.15,blue:0.14)
-let dim = Color(red:0.34,green:0.39,blue:0.37)
-let milk = Color(red:0.96,green:0.965,blue:0.95)
-let ruleColor = Color.black.opacity(0.13)
+struct Look {
+    static let names = ["Classic","Arctic","Midnight","Monochrome","Matcha","OLED"]
+    static let accents = [0xFF9064,0x79E4BE,0x85CCFF,0xFFDA78,0xD2A6FF]
+    static var current = Look(nil,nil)
+    let dark:Bool
+    let colors:[Int]
+    init(_ name:String?,_ accent:Int?) {
+        dark = name == "Midnight" || name == "OLED"
+        switch name {
+        case "Arctic": colors = [0x20649B,0x94D4FF,0x193D5C,0xF0F6FB,0xFFFFFF]
+        case "Midnight": colors = [0x69E2DC,0x69E2DC,0x17304A,0x142338,0x091322]
+        case "Monochrome": colors = [0x333333,0xEEEEEE,0x161616,0xEEEEEE,0xFFFFFF]
+        case "Matcha": colors = [0x496032,0xC6DD86,0x33442A,0xEFF1DD,0xFFFDF2]
+        case "OLED":
+            let c = Self.accents[min(4,max(0,accent ?? 0))]
+            colors = [c,c,0x181818,0x121212,0]
+        default: colors = [0x1F5747,0xFF8A59,0x1F302B,0xF5F6F2,0xFFFFFF]
+        }
+    }
+    func color(_ i:Int) -> Color {
+        let n = colors[i]
+        return Color(red:Double(n>>16)/255,green:Double((n>>8)&255)/255,blue:Double(n&255)/255)
+    }
+}
+var sea:Color { Look.current.color(0) }
+var orange:Color { Look.current.color(1) }
+var pine:Color { Look.current.color(2) }
+var milk:Color { Look.current.color(3) }
+var paper:Color { Look.current.color(4) }
+var ink:Color { Look.current.dark ? .white:Color(red:0.12,green:0.15,blue:0.14) }
+var dim:Color { Look.current.dark ? .white.opacity(0.72):Color(red:0.34,green:0.39,blue:0.37) }
+var ruleColor:Color { ink.opacity(0.13) }
+var palette:[Color] { [orange,sea,Color(red:0.46,green:0.39,blue:0.66),Color.blue,Color.pink] }
 
 extension View {
     @ViewBuilder func crystal() -> some View {
@@ -43,7 +68,7 @@ struct Action: View {
     var body:some View {
         Button(action:perform) {
             let content = Label(title,systemImage:symbol).font(.headline).frame(maxWidth:.infinity,minHeight:56)
-            if let color { content.foregroundStyle(ink).background(color,in:RoundedRectangle(cornerRadius:16)) }
+            if let color { content.foregroundStyle(Color.black).background(color,in:RoundedRectangle(cornerRadius:16)) }
             else { content.crystal() }
         }.buttonStyle(.plain)
     }
@@ -62,14 +87,14 @@ enum Page: String, CaseIterable, Identifiable {
     }
 }
 enum Sheet: Identifiable {
-    case settings, together, history, saved, save(Record), alarm(Wake), city, session(Session), counter(Tally)
+    case quick, settings, together, history, saved, save(Record), alarm(Wake), city, session(Session), counter(Tally)
     var id: String { String(describing:self) }
 }
 
 @main struct StopwatchPlusApp: App {
     @StateObject private var store = Store.shared
     var body: some Scene {
-        WindowGroup { Dashboard().environmentObject(store).preferredColorScheme(.light).tint(sea) }
+        WindowGroup { Dashboard().environmentObject(store).preferredColorScheme(["OLED","Midnight"].contains(store.data.theme ?? "") ? .dark:.light).tint(sea) }
     }
 }
 
@@ -87,8 +112,11 @@ struct Dashboard: View {
                 screen(tab).tag(tab).tabItem { Label(tab.rawValue,systemImage:tab.icon) }
             }
         }
+        .id((store.data.theme ?? "")+String(store.data.accent ?? 0))
+        .fullScreenCover(item:$store.expanded) { target in BigFace(target:target) }
         .sheet(item:$sheet) { item in
             switch item {
+            case .quick: QuickPanel { t in folder = "All"; focusTimer = t.id; store.save(t) }
             case .history: History()
             case .together: FinishTogether()
             case .alarm(let alarm): AlarmEditor(draft:alarm)
@@ -125,7 +153,7 @@ struct Dashboard: View {
     }
     func screen(_ tab:Page) -> some View {
         ZStack {
-            Color.white.ignoresSafeArea()
+            paper.ignoresSafeArea()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing:20) {
@@ -264,3 +292,78 @@ struct Brand: View {
         }
     }
 }
+
+
+struct DisplayTarget:Identifiable {
+    let id = UUID()
+    let session:UUID?
+}
+struct Expand:View {
+    @EnvironmentObject var store:Store
+    let id:UUID?
+    var body:some View {
+        Button { store.expanded = DisplayTarget(session:id) } label: {
+            Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:44,height:44)
+        }.accessibilityLabel("Full screen")
+    }
+}
+
+struct BigFace:View {
+    @EnvironmentObject var store:Store
+    @Environment(\.dismiss) var dismiss
+    @State private var locked = false
+    let target:DisplayTarget
+    var body:some View {
+        let session = store.data.sessions.first { $0.id == target.session }
+        let face = store.data.face ?? "Digital"
+        GeometryReader { geo in
+            let wide = geo.size.width > geo.size.height
+            VStack(spacing:6) {
+                HStack {
+                    Text(session?.name ?? "Local time").font(.headline).lineLimit(1)
+                    Spacer()
+                    if locked {
+                        Label("Hold to unlock",systemImage:"lock.fill").padding(12)
+                            .onLongPressGesture(minimumDuration:1) { locked = false }
+                            .accessibilityAction { locked = false }
+                    } else {
+                        Button { locked = true } label: { RoundIcon(symbol:"lock.open") }.accessibilityLabel("Lock controls")
+                        Button { dismiss() } label: { RoundIcon(symbol:"xmark") }.accessibilityLabel("Close")
+                    }
+                }
+                TimelineView(.periodic(from:.now,by:session?.stopwatch == true && session?.active == true ? 0.04:1)) { tick in
+                    let now = tick.date
+                    let elapsed = session?.elapsed(now) ?? 0
+                    let total = session?.total ?? 0
+                    let watch = session?.stopwatch == true
+                    let over = session?.overtime == true && elapsed > total
+                    let time = watch ? elapsed:over ? elapsed-total:max(0,total-elapsed)
+                    let text = session == nil ? clockText(now,.current,store.data.use24,seconds:true):(over ? "+":"")+display(time,fractions:watch)
+                    let layout = wide ? AnyLayout(HStackLayout()):AnyLayout(VStackLayout())
+                    layout {
+                        if face == "Analog" {
+                            Dial(seconds:session == nil ? now.timeIntervalSince(Calendar.current.startOfDay(for:now)):time,clock:session == nil)
+                        } else if face == "Circular" {
+                            let fraction = total > 0 ? min(1,elapsed/total):(session == nil ? now.timeIntervalSince1970:elapsed).truncatingRemainder(dividingBy:60)/60
+                            ZStack {
+                                Circle().stroke(ruleColor,lineWidth:12)
+                                Circle().trim(from:0,to:CGFloat(fraction)).stroke(orange,style:StrokeStyle(lineWidth:12,lineCap:.round)).rotationEffect(.degrees(-90))
+                            }.aspectRatio(1,contentMode:.fit).padding(10)
+                        }
+                        Text(text).digits(geo.size.width*0.27).frame(maxWidth:.infinity)
+                    }.frame(maxHeight:.infinity)
+                }
+                if !locked, let s = session, s.deadline == nil, !s.done(Date()), !s.waiting(Date()) {
+                    HStack {
+                        if s.stopwatch && s.active { Action("Lap","flag.fill") { store.change(s) { $0.lap(Date()) } } }
+                        Action(s.active ? "Pause":"Start",s.active ? "pause.fill":"play.fill",orange) { store.change(s) { $0.toggle(Date()) } }
+                    }.frame(maxWidth:480)
+                }
+            }.padding(.horizontal,18).padding(.vertical,4)
+        }.foregroundStyle(ink).background(paper.ignoresSafeArea()).interactiveDismissDisabled(locked)
+            .statusBarHidden(face == "Minimal" || locked)
+            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+            .onDisappear { UIApplication.shared.isIdleTimerDisabled = store.data.stayAwake }
+    }
+}
+

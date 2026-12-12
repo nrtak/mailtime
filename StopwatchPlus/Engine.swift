@@ -35,11 +35,16 @@ public struct Session: Codable, Identifiable {
     public var deadline: Date?
     public var splits: [Split] = []
     public var anchor: Date?
+    var favorite: Bool?
+    var cohort: UUID?
+    var ghost: UUID?
+    var budget: Bool?
+    var rest: Int?
     public var bank = 0.0
     public var adjustments: [Int:Double] = [:]
     public var recorded = false
     public var stopwatch: Bool { steps.isEmpty }
-    public var count: Int { steps.count * rounds }
+    public var count: Int { strideCount * rounds - (hasBreak ? 1:0) }
     public var active: Bool { anchor != nil }
     public var started: Bool { active || bank > 0 || !splits.isEmpty }
     public init(_ name: String, _ steps: [Phase] = [], _ rounds: Int = 1) {
@@ -54,10 +59,16 @@ public struct Session: Codable, Identifiable {
         s.overtime = true
         return s
     }
+    var hasBreak:Bool { !stopwatch && (rest ?? 0) > 0 && rounds > 1 }
+    var strideCount:Int { steps.count + (hasBreak ? 1:0) }
+    func phase(_ i:Int) -> Phase {
+        let n = i % strideCount
+        return n == steps.count ? Phase("Break",rest ?? 1):steps[n]
+    }
     public var cycle: Double { Double(steps.reduce(0) { $0 + $1.seconds }) }
     public var total: Double {
         if let end = deadline, let start = anchor { return max(0,end.timeIntervalSince(start)) }
-        return cycle * Double(rounds) + adjustments.values.reduce(0,+)
+        return cycle * Double(rounds) + (hasBreak ? Double((rest ?? 0)*(rounds-1)):0) + adjustments.values.reduce(0,+)
     }
     public func elapsed(_ now: Date) -> Double {
         bank + (anchor.map { max(0, now.timeIntervalSince($0)) } ?? 0)
@@ -76,6 +87,7 @@ public struct Session: Codable, Identifiable {
     public mutating func reset() {
         guard deadline == nil else { return }
         anchor = nil
+        cohort = nil
         bank = 0
         splits = []
         recorded = false
@@ -83,7 +95,7 @@ public struct Session: Codable, Identifiable {
     }
     public func length(_ i: Int) -> Double {
         if deadline != nil { return total }
-        return Double(steps[i % steps.count].seconds) + (adjustments[i] ?? 0)
+        return Double(phase(i).seconds) + (adjustments[i] ?? 0)
     }
     public func position(_ now: Date) -> (index:Int, left:Double) {
         guard !stopwatch else { return (0,0) }
@@ -101,6 +113,10 @@ public struct Session: Codable, Identifiable {
         guard p.index < count else { return }
         let change = skip ? -p.left : max(min(0,1-p.left),amount)
         adjustments[p.index,default:0] += change
+        if skip && budget == true && p.index+1 < count {
+            let extra = p.left / Double(count-p.index-1)
+            for i in (p.index+1)..<count { adjustments[i,default:0] += extra }
+        }
     }
     public func cues(_ now: Date, limit: Int = 32) -> [(String, Date)] {
         guard !stopwatch, let origin = anchor, !done(now) else { return [] }
@@ -112,7 +128,7 @@ public struct Session: Codable, Identifiable {
             end += length(index)
             let date = start.addingTimeInterval(end)
             if date > now, index+1 < count, events.count < limit {
-                events.append((steps[(index+1) % steps.count].name + " · Round " + String((index+1)/steps.count+1),date))
+                events.append((phase(index+1).name + " · Round " + String((index+1)/strideCount+1),date))
             }
         }
         let mid = start.addingTimeInterval(total/2)
@@ -128,6 +144,7 @@ public struct Tally: Codable, Identifiable {
     public var value = 0
     public var step = 1
     public var goal = 0
+    var favorite:Bool?
     public var previous: Int?
     public init(_ name:String) { self.name = name }
     public mutating func set(_ next:Int) {
@@ -146,6 +163,7 @@ public struct Record: Identifiable, Codable {
     public var duration: Double
     public var action: String
     public var splits: [Split]
+    var tags:String?
     public var notes: String?
     public var plan: Double?
     public var detail: String?
@@ -161,6 +179,11 @@ public struct Ledger: Codable {
     public var counters = [Tally("Reps"),Tally("Glasses of water")]
     public var cities = ["Asia/Tokyo","Europe/London","America/New_York"]
     public var history: [Record] = []
+    var groups:[TimerGroup]?
+    var theme:String?
+    var face:String?
+    var accent:Int?
+    var confirmOff:Bool?
     var showLive: Bool?
     var alarms: [Wake]?
     var saved: [Record]?
@@ -207,3 +230,40 @@ public func display(_ time: Double, fractions: Bool = false) -> String {
     return prefix + (hours > 0 ? String(format:"%02d:",hours%24) : "") +
         String(format:"%02d:%02d",(s/60)%60,s%60) + (fractions ? String(format:".%02d",hundredths%100) : "")
 }
+
+
+struct TimerGroup:Identifiable,Codable {
+    var id = UUID()
+    var name:String
+    var members:Set<UUID>
+    var simultaneous:Bool
+}
+
+func quickSeconds(_ input:String) -> Int? {
+    guard (1...6).contains(input.count), input.allSatisfy({ $0.isASCII && $0.isNumber }),
+          let n = Int(input), n > 0, n%100 < 60, (n/100)%100 < 60 else { return nil }
+    return n/10000*3600 + (n/100)%100*60 + n%100
+}
+
+extension Ledger {
+    mutating func shift(_ group:UUID, by delta:Double, now:Date) -> Bool {
+        let indices = sessions.indices.filter { sessions[$0].cohort == group }
+        guard indices.count >= 2, indices.allSatisfy({ i in
+            let s = sessions[i]
+            return s.active && !s.done(now) && (s.waiting(now)
+                ? s.anchor!.addingTimeInterval(delta) >= now
+                : min(s.total-s.elapsed(now),s.length(s.count-1))+delta >= 1)
+        }) else { return false }
+        for i in indices {
+            if sessions[i].waiting(now) {
+                let start = sessions[i].anchor!.addingTimeInterval(delta)
+                sessions[i].anchor = start
+            } else {
+                let last = sessions[i].count-1
+                sessions[i].adjustments[last,default:0] += delta
+            }
+        }
+        return true
+    }
+}
+

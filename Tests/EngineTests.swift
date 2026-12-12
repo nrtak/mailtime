@@ -140,3 +140,44 @@ final class EngineTests:XCTestCase {
         XCTAssertNil(old.saved)
     }
 }
+
+
+extension EngineTests {
+    func testQuickDigits() {
+        XCTAssertEqual(quickSeconds("1530"),930)
+        XCTAssertEqual(quickSeconds("123456"),45296)
+        for bad in ["60","006000","0000","","-12","1234567"] { XCTAssertNil(quickSeconds(bad)) }
+    }
+    func testBudgetAndBreaks() {
+        var s = Session("Plan",[Phase("A",60),Phase("B",40)],2)
+        s.rest = 10
+        XCTAssertEqual(s.count,5)
+        XCTAssertEqual(s.total,210)
+        XCTAssertEqual(s.phase(2).name,"Break")
+        s.budget = true
+        s.toggle(zero)
+        s.adjust(0,at:at(20),skip:true)
+        XCTAssertEqual(s.position(at(20)).index,1)
+        XCTAssertEqual(s.length(1),50)
+        XCTAssertEqual(s.total,210)
+    }
+    func testGroupShiftAndStart() throws {
+        var data = Ledger()
+        data.sessions = [Session("A",[Phase("A",60)]),Session("B",[Phase("B",120)])]
+        let ids = Set(data.sessions.map(\.id))
+        XCTAssertTrue(data.coordinate(ids,by:at(120),now:zero))
+        let group = try XCTUnwrap(data.sessions.first?.cohort)
+        XCTAssertFalse(data.shift(group,by:-70,now:at(5)))
+        XCTAssertEqual(data.sessions[0].anchor,at(60))
+        XCTAssertTrue(data.shift(group,by:30,now:at(10)))
+        XCTAssertEqual(data.sessions.map(\.finishDate),[at(150),at(150)])
+        for i in data.sessions.indices { data.sessions[i].reset() }
+        XCTAssertTrue(data.coordinate(ids,by:zero,now:zero,together:true))
+        XCTAssertEqual(data.sessions.map(\.anchor),[zero,zero])
+    }
+    func testCSV() {
+        let entry = Record(name:"=bad,\"x\"",date:zero,duration:1,action:"Timer",splits:[])
+        XCTAssertTrue(Record.csv([entry]).contains("\"'=bad,\"\"x\"\"\""))
+    }
+}
+

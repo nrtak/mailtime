@@ -48,3 +48,43 @@ struct SessionControl: LiveActivityIntent {
         return .result()
     }
 }
+
+
+struct QuickRun: LiveActivityIntent {
+    static var title:LocalizedStringResource = "Start a quick session"
+    @Parameter(title:"Minutes (0 for stopwatch)",default:5) var minutes:Int
+    init() {}
+    init(_ value:Int) { minutes = value }
+    @MainActor func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        let store = Store.shared
+        guard (0...1440).contains(minutes) else { throw CocoaError(.coderInvalidValue) }
+        var s = minutes == 0 ? Session("Quick stopwatch"):Session("\(minutes) min",[Phase("Timer",minutes*60)])
+        if let previous = store.data.sessions.first(where:{ $0.name == s.name && !$0.started && $0.steps.map(\.seconds) == s.steps.map(\.seconds) && $0.rounds == 1 }) {
+            s = previous
+        }
+        s.toggle(Date())
+        store.save(s)
+        await Alerts.shared.finishScheduling()
+        await store.liveTask?.value
+        #endif
+        return .result()
+    }
+}
+
+#if !WIDGET_EXTENSION
+struct QuickShortcuts:AppShortcutsProvider {
+    static var appShortcuts:[AppShortcut] {
+        AppShortcut(intent:QuickRun(5),phrases:["Start five minutes in \(.applicationName)"],shortTitle:"Five minutes",systemImageName:"timer")
+        AppShortcut(intent:BeginWatch(),phrases:["Start a stopwatch in \(.applicationName)"],shortTitle:"Start stopwatch",systemImageName:"stopwatch")
+    }
+}
+struct BeginWatch:AppIntent {
+    static var title:LocalizedStringResource = "Start stopwatch"
+    @MainActor func perform() async throws -> some IntentResult {
+        _ = try await QuickRun(0).perform()
+        return .result()
+    }
+}
+#endif
+

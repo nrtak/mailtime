@@ -16,13 +16,13 @@ struct Watches: View {
                     ForEach(watches) { w in
                         Button { selected = w.id } label: {
                             HStack {
-                                Circle().fill(w.active ? sea : dim.opacity(0.55)).frame(width:7,height:7)
+                                Circle().fill(w.active ? dialAccent : dim.opacity(0.55)).frame(width:7,height:7)
                                 Text(w.name)
                                 if w.active && w.id != s.id {
                                     TimelineView(.periodic(from:.now,by:1)) { t in Text(display(floor(w.elapsed(t.date)))).monospacedDigit() }
                                 }
                             }.font(.subheadline.weight(.semibold)).padding(.horizontal,18).frame(height:40)
-                                .background(w.id == s.id ? sea.opacity(0.13) : milk,in:Capsule())
+                                .background(w.id == s.id ? dialAccent.opacity(0.13) : milk,in:Capsule())
                                 .foregroundStyle(w.id == s.id ? sea:dim)
                         }
                     }
@@ -48,7 +48,7 @@ struct Watches: View {
                         Text("\(String(value.dropLast(3)))\(Text(String(value.suffix(3))).foregroundColor(sea))")
                             .digits(52).frame(maxWidth:236)
                         if let best = fastest {
-                            Text("Lap "+display(lap,fractions:true)).digits(17).foregroundStyle(lap > best ? .orange:dim)
+                            Text("Lap "+display(lap,fractions:true)).digits(17).foregroundStyle(lap > best ? ink:dim)
                         } else { Text("MIN   SEC   CS").font(.caption2.bold()).tracking(1).foregroundStyle(dim) }
                     }.padding(.horizontal,52)
                 }.frame(maxWidth:345).frame(maxWidth:.infinity)
@@ -57,7 +57,7 @@ struct Watches: View {
                 if s.active {
                     Action("Lap","flag.fill") { store.change(s) { $0.lap(Date()) } }
                 } else if s.started { Action("Reset","arrow.counterclockwise") { store.reset(s) } }
-                Action(s.active ? "Pause":s.started ? "Resume":"Start",s.active ? "pause.fill":"play.fill",s.active ? .orange:orange) {
+                Action(s.active ? "Pause":s.started ? "Resume":"Start",s.active ? "pause.fill":"play.fill",actionFill) {
                     store.change(s) { $0.toggle(Date()) }
                 }
             }
@@ -66,7 +66,7 @@ struct Watches: View {
             HStack {
                 if !s.splits.isEmpty { Text("Laps").font(.title3.bold()) }
                 if let best = fastest {
-                    Label(display(best,fractions:true),systemImage:"medal.fill").font(.caption.bold()).monospacedDigit().foregroundStyle(.orange)
+                    Label(display(best,fractions:true),systemImage:"medal.fill").font(.caption.bold()).monospacedDigit().foregroundStyle(sea)
                 }
                 Spacer()
             }
@@ -83,7 +83,7 @@ struct Watches: View {
                                 Text(split.label.isEmpty ? String(format:"%02d",i+1):split.label).lineLimit(1)
                                 Spacer()
                                 Text(display(split.duration,fractions:true)).digits(18)
-                                    .foregroundStyle(split.duration == best ? sea:split.duration == slow ? Color.orange:ink)
+                                    .foregroundStyle(split.duration == best ? sea:split.duration == slow ? dim:ink)
                                 Text(display(split.stamp,fractions:true)).digits(17).foregroundStyle(dim).frame(width:108,alignment:.trailing)
                             }.frame(minHeight:40).contentShape(Rectangle())
                         }
@@ -154,4 +154,3 @@ struct GhostPanel:View {
         }
     }
 }
-

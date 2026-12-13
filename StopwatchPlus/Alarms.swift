@@ -82,7 +82,7 @@ extension Store {
                 let alert = delay == 0 ? AlarmPresentation.Alert(title:title):
                     AlarmPresentation.Alert(title:title,secondaryButton:AlarmButton(text:"Snooze",textColor:.white,systemImageName:"zzz"),secondaryButtonBehavior:.countdown)
                 let attributes = AlarmAttributes(presentation:AlarmPresentation(alert:alert),
-                                                 metadata:WakeMetadata(),tintColor:orange)
+                                                 metadata:WakeMetadata(),tintColor:actionFill)
                 let filename = item.gradual == true ? try AlertFiles.sunrise():item.sound.map { $0.rawValue+".wav" }
                 let config = AlarmManager.AlarmConfiguration<WakeMetadata>(
                     countdownDuration:delay > 0 ? .init(preAlert:nil,postAlert:Double(delay*60)):nil,
@@ -124,12 +124,12 @@ struct Alarms: View {
             }
             if (store.data.alarms ?? []).isEmpty {
                 VStack(spacing:16) {
-                    Image(systemName:"alarm").font(.system(size:42)).foregroundStyle(orange)
+                    Image(systemName:"alarm").font(.system(size:42)).foregroundStyle(actionFill)
                     Text("No alarms").font(.title2.bold())
                     Text("Wake up once or repeat on selected days.").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-                    Action("Add alarm","plus",orange) { sheet = .alarm(Wake()) }
+                    Action("Add alarm","plus",actionFill) { sheet = .alarm(Wake()) }
                 }.multilineTextAlignment(.center).foregroundStyle(.white).padding(22)
-                    .background(pine,in:RoundedRectangle(cornerRadius:25))
+                    .background(heroSurface,in:RoundedRectangle(cornerRadius:25))
             }
             ForEach(store.data.alarms ?? []) { alarm in
                 HStack {
@@ -145,7 +145,7 @@ struct Alarms: View {
                         copy.enabled = new
                         if !new && !alarm.weekdays.isEmpty && store.data.confirmOff == true { pending = copy }
                         else { Task { _ = await store.applyAlarm(copy) } }
-                    })).labelsHidden().toggleStyle(.switch)
+                    })).labelsHidden().toggleStyle(.switch).tint(dialAccent)
                 }.panel().disabled(store.alarmBusy)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -173,7 +173,7 @@ struct AlarmEditor:View {
                 Section {
                     DatePicker("Time",selection:time,displayedComponents:.hourAndMinute).datePickerStyle(.wheel).labelsHidden()
                     TextField("Alarm label",text:$draft.name)
-                    if store.data.alarms?.contains(where:{$0.id == draft.id}) == true { Toggle("Enabled",isOn:$draft.enabled) }
+                    if store.data.alarms?.contains(where:{$0.id == draft.id}) == true { Toggle("Enabled",isOn:$draft.enabled).tint(dialAccent) }
                 }
                 Section {
                     DisclosureGroup("Repeat · "+draft.summary) {
@@ -187,11 +187,11 @@ struct AlarmEditor:View {
                     ForEach(Wake.labels.indices,id:\.self) { i in
                         Toggle(Wake.labels[i],isOn:Binding(get:{ draft.weekdays.contains(i) },set:{ on in
                             if on { draft.weekdays.insert(i) } else { draft.weekdays.remove(i) }
-                        }))
+                        })).tint(dialAccent)
                     }
                     }
                     DisclosureGroup("Sound, snooze & sleep") {
-                    Toggle("Gradual wake melody",isOn:Binding(get:{draft.gradual == true},set:{draft.gradual = $0}))
+                    Toggle("Gradual wake melody",isOn:Binding(get:{draft.gradual == true},set:{draft.gradual = $0})).tint(dialAccent)
                     if draft.gradual != true {
                     Picker("Sound",selection:$draft.sound) {
                         Text("System").tag(Optional<Tone>.none)
@@ -248,16 +248,15 @@ struct NextWake:View {
             let dates = alarms.compactMap { alarm in alarm.next(tick.date).map { ($0,alarm) } }
             if let (next,alarm) = dates.min(by:{ $0.0 < $1.0 }) {
                 VStack(alignment:.leading,spacing:8) {
-                    Label("NEXT · "+alarm.name,systemImage:"alarm.fill").font(.caption.bold()).foregroundStyle(orange)
+                    Label("NEXT · "+alarm.name,systemImage:"alarm.fill").font(.caption.bold()).foregroundStyle(actionFill)
                     Text(display(next.timeIntervalSince(tick.date))).digits(48)
                     Text(next.formatted())
                     let bed = next.addingTimeInterval(-Double((alarm.sleepMinutes ?? 480)*60))
                     Text(bed > tick.date ? "Bedtime · "+bed.formatted():"Start sleeping now for up to "+display(next.timeIntervalSince(tick.date)))
                         .font(.subheadline)
                 }.padding(20).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
-                    .background(pine,in:RoundedRectangle(cornerRadius:24))
+                    .background(heroSurface,in:RoundedRectangle(cornerRadius:24))
             }
         }
     }
 }
-

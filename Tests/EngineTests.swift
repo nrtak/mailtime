@@ -4,6 +4,51 @@ import XCTest
 final class EngineTests:XCTestCase {
     let zero = Date(timeIntervalSinceReferenceDate:600000000)
     func at(_ t:Double)->Date { zero.addingTimeInterval(t) }
+    func testNoOpAtCounterLimitsPreservesUndo() {
+        var tally = Tally("Reps")
+        tally.set(8); tally.set(0); tally.set(-1); tally.undo()
+        XCTAssertEqual(tally.value,8)
+        tally.set(999999999); tally.set(1000000000); tally.undo()
+        XCTAssertEqual(tally.value,8)
+    }
+    func testPausedSkipArchivesOnceAtCompletion() {
+        var ledger = Ledger()
+        var timer = Session("Intervals",[Phase("A",3),Phase("B",7)])
+        timer.toggle(zero); timer.toggle(at(4.25))
+        timer.adjust(0,at:at(20),skip:true)
+        ledger.sessions = [timer]
+        XCTAssertTrue(ledger.reconcile(at(20)))
+        XCTAssertFalse(ledger.reconcile(at(21)))
+        XCTAssertEqual(ledger.history.first?.date,at(20))
+        XCTAssertEqual(ledger.history.first?.duration,4.25)
+    }
+    func testBudgetFinalSkipLeavesSharedFinish() {
+        var timer = Session("Quick",[Phase("A",5),Phase("B",10)])
+        timer.cohort = UUID(); timer.budget = true
+        timer.toggle(zero); timer.adjust(0,at:at(2.125),skip:true)
+        XCTAssertEqual(timer.total,15)
+        XCTAssertNotNil(timer.cohort)
+        XCTAssertEqual(timer.position(at(2.125)).index,1)
+        timer.adjust(0,at:at(4.5),skip:true)
+        XCTAssertTrue(timer.done(at(4.5)))
+        XCTAssertNil(timer.cohort)
+    }
+    func testNamedQuickEntry() {
+        let examples = [("12m","",720),("Tea 3m","Tea",180),("1h 15m","",4500),("Laundry 1h30m","Laundry",5400),("1530","",930),("Tea 2 45S","Tea 2",45)]
+        for (input,name,seconds) in examples {
+            XCTAssertEqual(QuickEntry(input)?.seconds,seconds,input)
+            XCTAssertEqual(QuickEntry(input)?.name,name,input)
+        }
+        for input in ["","Tea","0s","60","2m 1h","100h","-3m","3.5m"] { XCTAssertNil(QuickEntry(input),input) }
+    }
+    func testCancelBeforeScheduledStartHasNoHistory() {
+        var ledger = Ledger()
+        var future = Session("Vegetables",[Phase("Steam",600)])
+        future.anchor = at(3600)
+        XCTAssertEqual(future.cues(zero).first?.0,"Start Vegetables now")
+        ledger.archive(future,at:zero)
+        XCTAssertTrue(ledger.history.isEmpty)
+    }
     func testPauseAndRestore() throws {
         var a = Session("A")
         a.toggle(zero)
@@ -200,4 +245,3 @@ extension EngineTests {
         XCTAssertNil(wake.next(monday,calendar:utc))
     }
 }
-

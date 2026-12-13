@@ -89,7 +89,7 @@ struct Editor: View {
                                 Stepper("Break between rounds · "+display(Double(draft.rest ?? 0)),value:Binding(get:{draft.rest ?? 0},set:{draft.rest = $0}),in:0...3600,step:5)
                             }
                             if draft.count > 1 {
-                                Toggle("Time budget",isOn:Binding(get:{ draft.budget == true },set:{ draft.budget = $0 }))
+                                Toggle("Time budget",isOn:Binding(get:{ draft.budget == true },set:{ draft.budget = $0 })).tint(dialAccent)
                                 if draft.budget == true { Text("Tap Done early to divide spare time evenly among all remaining steps, including breaks.").font(.caption) }
                             }
                             Text("Total   "+display(draft.total)).monospacedDigit()
@@ -112,13 +112,13 @@ struct Editor: View {
                             ForEach(palette.indices,id:\.self) { i in
                                 Button { draft.tint = i } label: {
                                     Circle().fill(palette[i]).frame(width:34,height:34).overlay {
-                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 ? ink:Color.white) }
+                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 || Look.current.dark ? Color.black:Color.white) }
                                     }.frame(maxWidth:.infinity)
-                                }.buttonStyle(.borderless).accessibilityLabel(["Orange","Green","Violet","Blue","Pink"][i])
+                                }.buttonStyle(.borderless).accessibilityLabel(["Calico turquoise","Graphite","Violet","Blue","Pink"][i])
                             }
                         }
 
-                            if !event { Toggle("Count up after finishing",isOn:$draft.overtime) }
+                            if !event { Toggle("Count up after finishing",isOn:$draft.overtime).tint(dialAccent) }
                         }
                         DisclosureGroup("Sound & alerts") {
                         Picker("Sound",selection:$draft.tone) {
@@ -134,8 +134,8 @@ struct Editor: View {
                         Picker("Vibration while open",selection:Binding(get:{draft.buzz ?? "Off"},set:{draft.buzz = $0 == "Off" ? nil:$0})) {
                             ForEach(["Off","Light","Strong","Double"],id:\.self) { Text($0) }
                         }
-                        Toggle("Halfway reminder",isOn:$draft.halfway)
-                        Toggle("Speak alerts while open",isOn:$draft.talk)
+                        Toggle("Halfway reminder",isOn:$draft.halfway).tint(dialAccent)
+                        Toggle("Speak alerts while open",isOn:$draft.talk).tint(dialAccent)
                         }
                     }
                 }
@@ -240,18 +240,24 @@ struct History: View {
 }
 
 struct Preferences: View {
+    @AppStorage("clock.openingTab") private var openingTab = Page.clock.rawValue
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    ClockAppearanceSettings().listRowInsets(EdgeInsets(top:10,leading:12,bottom:8,trailing:12))
+                    Toggle("24-hour clock",isOn:$store.data.use24).tint(dialAccent)
+                    OpeningTabPicker(choice:$openingTab)
+                }
                 Section("Appearance") {
                     Picker("Theme",selection:Binding(get:{store.data.theme ?? "Classic"},set:{store.data.theme = $0; store.persist()})) {
                         ForEach(Look.names,id:\.self) { Text($0) }
                     }
                     if store.data.theme == "OLED" {
                         Picker("Accent",selection:Binding(get:{store.data.accent ?? 0},set:{store.data.accent = $0; store.persist()})) {
-                            ForEach(Look.accents.indices,id:\.self) { i in Text(["Coral","Mint","Sky","Gold","Lilac"][i]).tag(i) }
+                            ForEach(Look.accents.indices,id:\.self) { i in Text(["Calico turquoise","Ivory","Sky","Gold","Lilac"][i]).tag(i) }
                         }
                     }
                     Picker("Full screen",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
@@ -264,21 +270,20 @@ struct Preferences: View {
                     store.data.showLive = enabled
                     store.persist()
                     store.syncActivities()
-                }))
+                })).tint(dialAccent)
                 Text("Show session names and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
                 }
-                Toggle("Confirm before turning off repeats",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()}))
-                Toggle("24-hour clock",isOn:$store.data.use24)
-                Toggle("Keep screen awake",isOn:$store.data.stayAwake)
-                Toggle("Haptics",isOn:$store.data.haptics)
-                Toggle("Automatic history",isOn:$store.data.remember)
+                Toggle("Confirm before turning off repeats",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})).tint(dialAccent)
+                Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(dialAccent)
+                Toggle("Haptics",isOn:$store.data.haptics).tint(dialAccent)
+                Toggle("Automatic history",isOn:$store.data.remember).tint(dialAccent)
                 Button("Open iOS settings") {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 }
                 SyncSettings()
                 Text("Calico Clock · Up to 300 automatic history entries stay on this device.").font(.footnote)
-            }.navigationTitle("Settings").onDisappear { store.persist() }
+            }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }
     }
@@ -331,4 +336,3 @@ enum AlertFiles {
         return name
     }
 }
-

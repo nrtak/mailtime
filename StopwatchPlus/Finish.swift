@@ -21,6 +21,11 @@ extension Ledger {
     }
 }
 
+func planTime(_ date:Date, relativeTo now:Date, use24:Bool) -> String {
+    let time = clockText(date,.current,use24,seconds:Calendar.current.component(.second,from:date) != 0)
+    return Calendar.current.isDate(date,inSameDayAs:now) ? time : date.formatted(date:.abbreviated,time:.omitted)+" "+time
+}
+
 struct FinishTogether:View {
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
@@ -74,15 +79,6 @@ struct FinishTogether:View {
                                 Image(systemName:ids.contains(s.id) ? "checkmark.circle.fill":"circle")
                                 VStack(alignment:.leading) {
                                     Text(s.name).foregroundStyle(ink)
-                                    if ids.contains(s.id) && !simultaneous {
-                                        if custom {
-                                            Text("Starts "+end.addingTimeInterval(-s.total).formatted(date:.abbreviated,time:.standard))
-                                                .font(.caption).foregroundStyle(dim)
-                                        } else {
-                                            Text(longest == s.total ? "Starts now":"Starts in "+display(longest-s.total))
-                                                .font(.caption).foregroundStyle(dim)
-                                        }
-                                    }
                                 }
                                 Spacer()
                                 Text(display(s.total)).monospacedDigit()
@@ -90,7 +86,25 @@ struct FinishTogether:View {
                         }
                     }
                 }
-                if failed || (custom && end.timeIntervalSinceNow < longest) {
+                if !simultaneous && ids.count >= 2 {
+                    Section("Start times") {
+                        TimelineView(.periodic(from:.now,by:1)) { tick in
+                            let finish = custom ? end : tick.date.addingTimeInterval(longest)
+                            VStack(alignment:.leading,spacing:10) {
+                                ForEach(ready.filter { ids.contains($0.id) }.sorted { $0.total > $1.total }) { timer in
+                                    HStack {
+                                        Text("Start "+timer.name)
+                                        Spacer()
+                                        Text(planTime(finish.addingTimeInterval(-timer.total),relativeTo:tick.date,use24:store.data.use24)).monospacedDigit()
+                                    }
+                                }
+                                Divider()
+                                Text("Finish at "+planTime(finish,relativeTo:tick.date,use24:store.data.use24)).font(.subheadline.bold())
+                            }
+                        }
+                    }
+                }
+                if failed || (!simultaneous && custom && end.timeIntervalSinceNow < longest) {
                     Text("Choose a later finish to allow time for the longest timer.").foregroundStyle(.red)
                 }
             }
@@ -112,7 +126,7 @@ struct FinishTogether:View {
                         store.syncActivities()
                         store.pulse()
                         dismiss()
-                    }.disabled(ids.count < 2 || (custom && end.timeIntervalSinceNow < longest))
+                    }.disabled(ids.count < 2 || (!simultaneous && custom && end.timeIntervalSinceNow < longest))
                 }
             }.onChange(of:simultaneous) { _,_ in custom = false; failed = false }.onChange(of:end) { _,_ in failed = false }
         }

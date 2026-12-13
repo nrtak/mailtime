@@ -3,7 +3,7 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-private let coral = Color(red:1,green:0.54,blue:0.35)
+private let calicoTurquoise = Color(red:8/255,green:191/255,blue:188/255)
 
 private struct LiveTime:View {
     let state:RunAttributes.ContentState
@@ -26,7 +26,7 @@ private struct LiveButtons: View {
             Button(intent:SessionControl(id,state.running ? "pause":"resume")) {
                 Label(state.running ? "Pause":"Resume",systemImage:state.running ? "pause.fill":"play.fill")
                     .frame(maxWidth:.infinity,minHeight:32)
-            }.tint(coral).foregroundStyle(.black)
+            }.tint(calicoTurquoise).foregroundStyle(.black)
             if !state.stopwatch || state.running {
                 Button(intent:SessionControl(id,state.stopwatch ? "lap":"minute")) {
                     Text(state.stopwatch ? "Lap":"+1 min").frame(minWidth:64,minHeight:32)
@@ -47,7 +47,7 @@ struct StopwatchLive:Widget {
         ActivityConfiguration(for:RunAttributes.self) { context in
             VStack(alignment:.leading,spacing:9) {
                 HStack {
-                    Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(coral)
+                    Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
                     Text(context.state.name).font(.headline).lineLimit(1)
                     Spacer()
                     Text(context.isStale ? "Finished":context.state.running ? context.state.detail:"Paused").font(.caption)
@@ -55,12 +55,12 @@ struct StopwatchLive:Widget {
                 LiveTime(state:context.state,stale:context.isStale).font(.largeTitle)
                 if !context.isStale { LiveButtons(id:context.attributes.sessionID,state:context.state) }
             }.padding(16).foregroundStyle(.white)
-            .activityBackgroundTint(Color(red:0.12,green:0.19,blue:0.17))
+            .activityBackgroundTint(Color(red:48/255,green:46/255,blue:43/255))
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Text(context.state.name).lineLimit(1).font(.headline).foregroundStyle(coral)
+                    Text(context.state.name).lineLimit(1).font(.headline).foregroundStyle(calicoTurquoise)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     LiveTime(state:context.state,stale:context.isStale).font(.title2).frame(width:114)
@@ -70,12 +70,12 @@ struct StopwatchLive:Widget {
                     else { LiveButtons(id:context.attributes.sessionID,state:context.state) }
                 }
             } compactLeading: {
-                Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(coral)
+                Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
             } compactTrailing: {
                 LiveTime(state:context.state,stale:context.isStale).frame(width:64)
             } minimal: {
-                Image(systemName:context.isStale ? "checkmark.circle":context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(coral)
-            }.keylineTint(coral)
+                Image(systemName:context.isStale ? "checkmark.circle":context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
+            }.keylineTint(calicoTurquoise)
         }
     }
 }
@@ -95,14 +95,13 @@ struct QuickWidget:Widget {
             VStack(spacing:8) {
                 Label("Quick start",systemImage:"bolt.fill").font(.caption.bold())
                 Button(intent:QuickRun(0)) { Label("Start",systemImage:"stopwatch").frame(maxWidth:.infinity) }
-                    .buttonStyle(.borderedProminent).tint(coral).foregroundStyle(.black)
+                    .buttonStyle(.borderedProminent).tint(calicoTurquoise).foregroundStyle(.black)
                 HStack {
                     ForEach([5,15],id:\.self) { n in
                         Button(intent:QuickRun(n)) { Text("\(n)m").bold() }
                     }
                 }.buttonStyle(.bordered)
-            }.containerBackground(for:.widget) { Color(red:0.12,green:0.19,blue:0.17) }.foregroundStyle(.white)
+            }.containerBackground(for:.widget) { Color(red:48/255,green:46/255,blue:43/255) }.foregroundStyle(.white)
         }.configurationDisplayName("Quick start").description("Start a stopwatch or timer.").supportedFamilies([.systemSmall])
     }
 }
-

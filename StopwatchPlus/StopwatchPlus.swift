@@ -4,7 +4,9 @@ import AlarmKit
 
 struct Look {
     static let names = ["Classic","Arctic","Midnight","Monochrome","Matcha","OLED"]
-    static let accents = [0xFF9064,0x79E4BE,0x85CCFF,0xFFDA78,0xD2A6FF]
+    static let turquoise = 0x08BFBC
+    static let tealText = 0x006B69
+    static let accents = [turquoise,0xEDE4D5,0x85CCFF,0xFFDA78,0xD2A6FF]
     static var current = Look(nil,nil)
     let dark:Bool
     let colors:[Int]
@@ -12,29 +14,37 @@ struct Look {
         dark = name == "Midnight" || name == "OLED"
         switch name {
         case "Arctic": colors = [0x20649B,0x94D4FF,0x193D5C,0xF0F6FB,0xFFFFFF]
-        case "Midnight": colors = [0x69E2DC,0x69E2DC,0x17304A,0x142338,0x091322]
+        case "Midnight": colors = [Self.turquoise,Self.turquoise,0x17304A,0x142338,0x091322]
         case "Monochrome": colors = [0x333333,0xEEEEEE,0x161616,0xEEEEEE,0xFFFFFF]
-        case "Matcha": colors = [0x496032,0xC6DD86,0x33442A,0xEFF1DD,0xFFFDF2]
+        case "Matcha": colors = [Self.tealText,Self.turquoise,0x353331,0xF5F0E6,0xFFFDF7]
         case "OLED":
             let c = Self.accents[min(4,max(0,accent ?? 0))]
             colors = [c,c,0x181818,0x121212,0]
-        default: colors = [0x1F5747,0xFF8A59,0x1F302B,0xF5F6F2,0xFFFFFF]
+        default: colors = [Self.tealText,Self.turquoise,0x302E2B,0xF8F7F5,0xFFFFFF]
         }
     }
     func color(_ i:Int) -> Color {
-        let n = colors[i]
+        Self.rgb(colors[i])
+    }
+    static func rgb(_ n:Int) -> Color {
         return Color(red:Double(n>>16)/255,green:Double((n>>8)&255)/255,blue:Double(n&255)/255)
     }
 }
 var sea:Color { Look.current.color(0) }
-var orange:Color { Look.current.color(1) }
-var pine:Color { Look.current.color(2) }
+var actionFill:Color { Look.current.color(1) }
+var heroSurface:Color { Look.current.color(2) }
 var milk:Color { Look.current.color(3) }
 var paper:Color { Look.current.color(4) }
-var ink:Color { Look.current.dark ? .white:Color(red:0.12,green:0.15,blue:0.14) }
-var dim:Color { Look.current.dark ? .white.opacity(0.72):Color(red:0.34,green:0.39,blue:0.37) }
+var ink:Color { Look.current.dark ? .white:Look.rgb(0x2A2826) }
+var dim:Color { Look.current.dark ? .white.opacity(0.72):Look.rgb(0x635F5B) }
 var ruleColor:Color { ink.opacity(0.13) }
-var palette:[Color] { [orange,sea,Color(red:0.46,green:0.39,blue:0.66),Color.blue,Color.pink] }
+var brandFill:Color { Look.rgb(Look.turquoise) }
+var brandText:Color { Look.current.dark ? brandFill : Look.rgb(Look.tealText) }
+var dialAccent:Color { Look.current.colors[1] == Look.turquoise ? brandFill : sea }
+var palette:[Color] {
+    let values = Look.current.dark ? [Look.turquoise,0xD4D0CA,0xC9ACFF,0x95D1FF,0xFFADCD] : [Look.turquoise,0x555350,0x70519F,0x316793,0xA53D6A]
+    return values.map { Look.rgb($0) }
+}
 
 extension View {
     @ViewBuilder func crystal() -> some View {
@@ -74,7 +84,7 @@ struct Action: View {
     }
 }
 enum Page: String, CaseIterable, Identifiable {
-    case timers = "Timers", watch = "Stopwatch", count = "Counters", alarms = "Alarms", clock = "Clock"
+    case clock = "Clock", alarms = "Alarms", timers = "Timers", watch = "Stopwatch", count = "Counter"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -101,7 +111,12 @@ enum Sheet: Identifiable {
 struct Dashboard: View {
     @EnvironmentObject var store: Store
     @Environment(\.scenePhase) var scene
-    @State var page = Page.timers
+    @State var page: Page = {
+        let defaults = UserDefaults.standard
+        let choice = defaults.string(forKey:"clock.openingTab")
+        let target = choice == "Last used" ? defaults.string(forKey:"clock.lastTab") : choice
+        return Page(rawValue:target ?? "") ?? .clock
+    }()
     @State var selected: UUID?
     @State var sheet: Sheet?
     @State var folder = "All"
@@ -112,11 +127,12 @@ struct Dashboard: View {
                 screen(tab).tag(tab).tabItem { Label(tab.rawValue,systemImage:tab.icon) }
             }
         }
+        .onChange(of:page,initial:true) { _,tab in UserDefaults.standard.set(tab.rawValue,forKey:"clock.lastTab") }
         .id((store.data.theme ?? "")+String(store.data.accent ?? 0))
         .fullScreenCover(item:$store.expanded) { target in BigFace(target:target) }
         .sheet(item:$sheet) { item in
             switch item {
-            case .quick: QuickPanel { seconds in folder = "All"; focusTimer = store.startQuick(seconds) }
+            case .quick: QuickPanel { entry in folder = "All"; focusTimer = store.startQuick(entry.seconds,name:entry.name) }
             case .history: History()
             case .together: FinishTogether()
             case .alarm(let alarm): AlarmEditor(draft:alarm)
@@ -182,8 +198,8 @@ struct Dashboard: View {
                             }
                         }
                         if let warning = store.liveWarning { Text(warning).font(.footnote).foregroundStyle(dim) }
-                        if store.storageError { Text("Couldn’t access saved data. Changes may not persist.").foregroundStyle(.orange) }
-                        if let msg = store.alertMessage, tab == .timers { Text(msg).foregroundStyle(.orange).font(.footnote) }
+                        if store.storageError { Text("Couldn’t access saved data. Changes may not persist.").foregroundStyle(.red) }
+                        if let msg = store.alertMessage, tab == .timers { Text(msg).foregroundStyle(.red).font(.footnote) }
                         if let undo = store.undoState {
                             HStack {
                                 Text(undo.0.name).lineLimit(1)
@@ -235,6 +251,8 @@ struct Dial:View {
     let seconds:Double
     var best: Double? = nil
     var clock = false
+    var numbered = false
+    var accent: Color? = nil
     var body: some View {
         Canvas { ctx,size in
             let mid = CGPoint(x:size.width/2,y:size.height/2)
@@ -256,23 +274,23 @@ struct Dial:View {
             for i in 0..<180 {
                 let major = i%15 == 0
                 let t = Double(i)/3
-                let color: Color = !clock && t <= hand ? sea : ink.opacity(major ? 0.88:i%3 == 0 ? 0.48:0.22)
+                let color: Color = !clock && t <= hand ? dialAccent : ink.opacity(major ? 0.88:i%3 == 0 ? 0.48:0.22)
                 line(point(t,r-(major ? 16:i%3 == 0 ? 10:5)),point(t,r),color,major ? 2.4:1.25)
-                if major && i%45 == 0 {
+                if major && (i%45 == 0 || (clock && numbered)) {
                     let n = clock ? (i == 0 ? 12:i/15) : (i == 0 ? 60:i/3)
                     ctx.draw(Text(String(n)).font(.system(size:13,weight:.semibold,design:.rounded)).foregroundColor(dim),at:point(t,r-32))
                 }
             }
             if clock {
                 line(mid,point(seconds/720,r*0.45),ink,7)
-                line(mid,point(seconds/60,r*0.67),ink,4)
-                line(point(hand,-20),point(hand,r-18),sea,2)
-                dot(mid,6,sea)
+                line(mid,point(seconds/60,r*0.67),accent ?? ink,4)
+                line(point(hand,-20),point(hand,r-18),accent ?? dialAccent,2)
+                dot(mid,6,accent ?? dialAccent)
             } else {
-                if let best { dot(point(best,r-22),4,.orange) }
-                line(point(hand,r-17),point(hand,r+2),sea,3)
-                dot(point(hand,r),8,sea.opacity(0.25))
-                dot(point(hand,r),5,sea)
+                if let best { dot(point(best,r-22),4,ink) }
+                line(point(hand,r-17),point(hand,r+2),dialAccent,3)
+                dot(point(hand,r),8,dialAccent.opacity(0.25))
+                dot(point(hand,r),5,dialAccent)
             }
         }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
     }
@@ -280,12 +298,9 @@ struct Dial:View {
 
 struct Brand: View {
     var body: some View {
-        HStack(spacing:9) {
-            HStack(alignment:.center,spacing:3) {
-                Capsule().fill(ink).frame(width:4,height:11)
-                Capsule().fill(pine).frame(width:4,height:18)
-                Capsule().fill(Color(red:0.82,green:0.37,blue:0.20)).frame(width:4,height:13)
-            }.rotationEffect(.degrees(15)).accessibilityHidden(true)
+        HStack(spacing:5) {
+            Image("CalicoMark").resizable().scaledToFit().frame(width:36,height:36)
+                .background(Color.white,in:Circle()).accessibilityHidden(true)
             Text("Calico Clock").font(.system(size:18,weight:.bold)).tracking(-0.7)
         }
     }
@@ -334,27 +349,31 @@ struct BigFace:View {
                     let elapsed = session?.elapsed(now) ?? 0
                     let total = session?.total ?? 0
                     let watch = session?.stopwatch == true
+                    let waiting = session?.waiting(now) == true
                     let over = session?.overtime == true && elapsed > total
-                    let time = watch ? elapsed:over ? elapsed-total:max(0,total-elapsed)
+                    let time = waiting ? (session?.anchor ?? now).timeIntervalSince(now) : watch ? elapsed:over ? elapsed-total:max(0,total-elapsed)
                     let text = session == nil ? clockText(now,.current,store.data.use24,seconds:true):(over ? "+":"")+display(time,fractions:watch)
                     let layout = wide ? AnyLayout(HStackLayout()):AnyLayout(VStackLayout())
                     layout {
                         if face == "Analog" {
-                            Dial(seconds:session == nil ? dialSeconds(now):time,clock:session == nil)
+                            Dial(seconds:session == nil ? dialSeconds(now):time,clock:session == nil,numbered:session == nil && store.data.clockStyle == ClockLayout.numbered.rawValue,accent:session == nil ? ClockTint(rawValue:store.data.clockColor ?? "")?.hand : nil)
                         } else if face == "Circular" {
                             let fraction = total > 0 ? min(1,elapsed/total):(session == nil ? now.timeIntervalSince1970:elapsed).truncatingRemainder(dividingBy:60)/60
                             ZStack {
                                 Circle().stroke(ruleColor,lineWidth:12)
-                                Circle().trim(from:0,to:CGFloat(fraction)).stroke(orange,style:StrokeStyle(lineWidth:12,lineCap:.round)).rotationEffect(.degrees(-90))
+                                Circle().trim(from:0,to:CGFloat(fraction)).stroke(dialAccent,style:StrokeStyle(lineWidth:12,lineCap:.round)).rotationEffect(.degrees(-90))
                             }.aspectRatio(1,contentMode:.fit).padding(10)
                         }
-                        Text(text).digits(geo.size.width*0.27).frame(maxWidth:.infinity)
+                        VStack(spacing:4) {
+                            if waiting { Text("Starts in").font(.headline) }
+                            Text(text).digits(geo.size.width*0.27).frame(maxWidth:.infinity)
+                        }
                     }.frame(maxHeight:.infinity)
                 }
                 if !locked, let s = session, s.deadline == nil, !s.done(Date()), !s.waiting(Date()) {
                     HStack {
                         if s.stopwatch && s.active { Action("Lap","flag.fill") { store.change(s) { $0.lap(Date()) } } }
-                        Action(s.active ? "Pause":"Start",s.active ? "pause.fill":"play.fill",orange) { store.change(s) { $0.toggle(Date()) } }
+                        Action(s.active ? "Pause":s.started ? "Resume":"Start",s.active ? "pause.fill":"play.fill",actionFill) { store.change(s) { $0.toggle(Date()) } }
                     }.frame(maxWidth:480)
                 }
             }.padding(.horizontal,18).padding(.vertical,4)
@@ -364,4 +383,3 @@ struct BigFace:View {
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = store.data.stayAwake }
     }
 }
-

@@ -183,7 +183,7 @@ struct Insights:View {
                     Text("All matches").tag("")
                     ForEach(Set(records.map(\.name)).sorted(),id:\.self) { Text($0).tag($0) }
                 }
-                Toggle("Choose a day",isOn:$filter)
+                Toggle("Choose a day",isOn:$filter).tint(dialAccent)
                 if filter { DatePicker("Day",selection:$date,displayedComponents:.date).datePickerStyle(.graphical) }
             }
             if let best = items.map(\.duration).min() {
@@ -388,4 +388,3 @@ extension Store {
         }
     }
 }
-

@@ -16,10 +16,15 @@ struct Timers: View {
                 TimerHero(timer:current)
                 if current.started && !current.waiting(Date()) { SaveButton(session:current,sheet:$sheet).id(current.id) }
             }
+            QuickEntryField { entry in
+                folder = "All"
+                focused = store.startQuick(entry.seconds,name:entry.name)
+            }
+            TimelinePanel()
             QuickBar { seconds in
                 folder = "All"
                 focused = store.startQuick(seconds)
-            } custom:{ sheet = .quick }
+            }
             HStack(spacing:8) {
                 Text(folders.contains(folder) ? folder:"My timers").lineLimit(1).font(.title2.bold()).tracking(-0.6)
                 Spacer()
@@ -50,14 +55,12 @@ struct Timers: View {
                 .clipShape(RoundedRectangle(cornerRadius:18))
                 .overlay(RoundedRectangle(cornerRadius:18).stroke(ruleColor))
             }
-            TimelinePanel()
         }
     }
 }
 
 private struct QuickBar:View {
     let run:(Int)->Void
-    let custom:()->Void
     var body:some View {
         HStack(spacing:6) {
             ForEach([1,5,10,15],id:\.self) { n in
@@ -65,8 +68,6 @@ private struct QuickBar:View {
                     Text("\(n)m").frame(maxWidth:.infinity,minHeight:44).background(milk,in:Capsule())
                 }.accessibilityLabel("Start \(n) minute timer")
             }
-            Button(action:custom) { Image(systemName:"number").frame(width:46,height:44).background(milk,in:Capsule()) }
-                .accessibilityLabel("Enter timer duration")
         }.font(.subheadline.bold()).foregroundStyle(sea)
     }
 }
@@ -78,10 +79,11 @@ private extension Store {
     }
 }
 extension Store {
-    @discardableResult func startQuick(_ seconds:Int) -> UUID {
+    @discardableResult func startQuick(_ seconds:Int, name:String = "") -> UUID {
         var t = makeQuick(seconds)
+        if !name.isEmpty { t.name = name }
         let now = Date()
-        if let old = data.sessions.first(where:{ $0.quick == true && $0.name == t.name && $0.steps.first?.seconds == seconds && !$0.started }) {
+        if let old = data.sessions.first(where:{ $0.quick == true && $0.favorite != true && $0.name == t.name && $0.steps.first?.seconds == seconds && !$0.started }) {
             t = old
         }
         t.quick = true
@@ -89,6 +91,10 @@ extension Store {
         save(t)
         return t.id
     }
+}
+
+private extension Session {
+    var dismissOnFinish: Bool { deadline != nil || (quick == true && favorite != true) }
 }
 
 private struct TimerHero: View {
@@ -101,14 +107,13 @@ private struct TimerHero: View {
             let done = timer.done(now) || pos.index >= timer.count
             let event = timer.deadline != nil
             let routine = timer.count > 1
-            let progress = (timer.total-timer.elapsed(now))/max(0.001,timer.total)
             let overtime = done && timer.overtime
             let shown = overtime ? floor(timer.elapsed(now)-timer.total) : (timer.started ? pos.left:timer.total)
             let waiting = timer.waiting(now)
             let status = waiting ? "SCHEDULED":done ? "FINISHED":timer.active ? "RUNNING":timer.started ? "PAUSED":"READY"
             VStack(alignment:.leading,spacing:18) {
                 HStack(spacing:7) {
-                    Circle().fill(orange).frame(width:8,height:8)
+                    Circle().fill(actionFill).frame(width:8,height:8)
                     Text(event ? "EVENT":routine ? "INTERVALS":"COUNTDOWN")
                     Spacer()
                     Expand(id:timer.id)
@@ -127,22 +132,24 @@ private struct TimerHero: View {
                                 .font(.caption).foregroundStyle(.white.opacity(0.84))
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading)
-                    GaugeDial(fraction:max(0,min(1,progress))).frame(width:90,height:90)
+                    let span = timer.started && !done ? timer.length(pos.index) : timer.total
+                    CountdownDial(remaining:done ? 0 : shown, secondsScale:span <= 60)
+                        .frame(width:90,height:90)
                 }.foregroundStyle(.white)
                 if waiting {
                     Button("Cancel scheduled start") { store.reset(timer) }.foregroundStyle(.white).frame(minHeight:42)
                 } else if !event || done {
                     HStack(spacing:10) {
-                        let title = done ? (event ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
+                        let title = done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
                         Button {
-                            if done { store.reset(timer,restart:!event) }
+                            if done { store.reset(timer,restart:!timer.dismissOnFinish) }
                             else { store.change(timer) { $0.toggle(Date()) } }
                         } label: {
-                            Label(title,systemImage:done ? (event ? "checkmark":"arrow.clockwise"):timer.active ? "pause.fill":"play.fill")
+                            Label(title,systemImage:done ? (timer.dismissOnFinish ? "checkmark":"arrow.clockwise"):timer.active ? "pause.fill":"play.fill")
                                 .font(.headline).foregroundStyle(Color.black).frame(maxWidth:.infinity,minHeight:48)
-                                .background(orange,in:RoundedRectangle(cornerRadius:15))
+                                .background(actionFill,in:RoundedRectangle(cornerRadius:15))
                         }
-                        if !event && timer.started {
+                        if !event && timer.started && !(done && timer.dismissOnFinish) {
                             Button { store.reset(timer) } label: {
                                 Image(systemName:"arrow.counterclockwise").foregroundStyle(.white)
                                     .frame(width:48,height:48).background(.white.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
@@ -162,37 +169,44 @@ private struct TimerHero: View {
 
                     }.foregroundStyle(.white).font(.subheadline.bold()).frame(minHeight:34)
                 }
-            }.padding(19).background(pine,in:RoundedRectangle(cornerRadius:25))
+            }.padding(19).background(heroSurface,in:RoundedRectangle(cornerRadius:25))
         }
     }
 }
 
-private struct GaugeDial:View {
-    let fraction:Double
-    var body:some View {
-        ZStack(alignment:.bottom) {
-            Canvas { ctx,size in
-                let r = min(size.width,size.height)/2 - 3
-                let mid = CGPoint(x:size.width/2,y:size.height/2)
-                func point(_ f:Double,_ distance:CGFloat) -> CGPoint {
-                    let a = (-225+270*f)*Double.pi/180
-                    return CGPoint(x:mid.x+CGFloat(cos(a))*distance,y:mid.y+CGFloat(sin(a))*distance)
-                }
-                for i in 0...36 {
-                    let f = Double(i)/36
-                    var path = Path()
-                    path.move(to:point(f,r-(i%3 == 0 ? 8:4)))
-                    path.addLine(to:point(f,r))
-                    ctx.stroke(path,with:.color(orange.opacity(f <= fraction ? 1:0.24)),lineWidth:1.6)
-                }
-                var hand = Path()
-                hand.move(to:point(fraction,-6))
-                hand.addLine(to:point(fraction,r-11))
-                ctx.stroke(hand,with:.color(orange),lineWidth:2.3)
-                ctx.fill(Path(ellipseIn:CGRect(x:mid.x-3.5,y:mid.y-3.5,width:7,height:7)),with:.color(orange))
+private struct CountdownDial: View {
+    let remaining: Double
+    let secondsScale: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let radius = min(center.x, center.y) - 2
+            func point(_ units: Double, _ distance: CGFloat) -> CGPoint {
+                let angle = units * Double.pi / 30 - Double.pi / 2
+                return CGPoint(x: center.x + CGFloat(cos(angle)) * distance,
+                               y: center.y + CGFloat(sin(angle)) * distance)
             }
-            Text("\(Int(ceil(fraction*100)))%").font(.caption2.bold()).foregroundStyle(.white.opacity(0.8)).padding(.bottom,5)
-        }
+            for tick in 0..<60 {
+                let major = tick.isMultiple(of: 5)
+                var mark = Path()
+                mark.move(to: point(Double(tick), radius - (major ? 6 : 2)))
+                mark.addLine(to: point(Double(tick), radius))
+                context.stroke(mark, with: .color(.white.opacity(major ? 0.8 : 0.32)), lineWidth: major ? 1.5 : 1)
+            }
+            for unit in [0, 15, 30, 45] {
+                let label = Text(String(unit)).font(.system(size: 9, weight: .semibold)).foregroundColor(.white)
+                context.draw(label, at: point(Double(unit), radius - 12))
+            }
+            let unitLabel = Text(secondsScale ? "SEC" : "MIN").font(.system(size: 7, weight: .bold)).foregroundColor(.white.opacity(0.7))
+            context.draw(unitLabel, at: CGPoint(x: center.x, y: center.y + radius * 0.4))
+            let units = ceil(max(0, remaining)) / (secondsScale ? 1 : 60)
+            var hand = Path()
+            hand.move(to: point(units, -4))
+            hand.addLine(to: point(units, radius - 7))
+            context.stroke(hand, with: .color(actionFill), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+            context.fill(Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)), with: .color(actionFill))
+        }.accessibilityHidden(true)
     }
 }
 
@@ -205,7 +219,7 @@ private struct TimerRow: View {
     var symbol:String {
         if timer.deadline != nil { return "calendar" }
         if timer.count > 1 { return "waveform.path.ecg" }
-        if timer.name == "Tea steep" { return "cup.and.saucer" }
+        if timer.folder == "Kitchen" || timer.name == "Tea steep" { return "cup.and.saucer" }
         return "viewfinder.circle"
     }
     func subtitle(_ now:Date) -> String {
@@ -227,12 +241,12 @@ private struct TimerRow: View {
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let done = timer.done(tick.date)
             let event = timer.deadline != nil
-            let color = palette[timer.tint]
+            let color = palette.indices.contains(timer.tint) ? palette[timer.tint] : brandFill
             HStack(spacing:3) {
                 Button(action:select) {
                     HStack(spacing:11) {
                         Image(systemName:symbol).font(.headline)
-                            .foregroundStyle(timer.tint == 0 ? Color.brown:color)
+                            .foregroundStyle(timer.tint == 0 ? brandText:color)
                             .frame(width:40,height:40).background(color.opacity(0.14),in:RoundedRectangle(cornerRadius:12))
                         VStack(alignment:.leading,spacing:4) {
                             Text((timer.favorite == true ? "★ ":"")+timer.name).font(.body.bold()).lineLimit(1)
@@ -243,14 +257,17 @@ private struct TimerRow: View {
                 if (!event || done) && !timer.waiting(tick.date) {
                     Button {
                         select()
-                        if done { store.reset(timer,restart:!event) }
+                        if done { store.reset(timer,restart:!timer.dismissOnFinish) }
                         else { store.change(timer) { $0.toggle(Date()) } }
                     } label: {
-                        Image(systemName:done ? (event ? "checkmark":"arrow.clockwise"):timer.active ? "pause.fill":"play.fill")
+                        Image(systemName:done ? (timer.dismissOnFinish ? "checkmark":"arrow.clockwise"):timer.active ? "pause.fill":"play.fill")
                             .font(.subheadline).frame(width:39,height:39).background(ink.opacity(0.05),in:Circle()).frame(width:44,height:44)
-                    }.accessibilityLabel(done ? (event ? "Dismiss":"Restart"):timer.active ? "Pause":"Start")
+                    }.accessibilityLabel(done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start")
                 }
                 Menu {
+                    if timer.quick == true && timer.favorite != true {
+                        Button("Keep in My timers") { store.change(timer) { $0.quick = nil } }
+                    }
                     Button(timer.favorite == true ? "Unpin":"Pin to top",systemImage:"star") {
                         store.change(timer) { $0.favorite = $0.favorite != true }
                     }
@@ -260,6 +277,7 @@ private struct TimerRow: View {
                             var copy = timer
                             copy.reset()
                             copy.quick = nil
+                            copy.favorite = nil
                             copy.id = UUID()
                             copy.name += " copy"
                             edit(copy)
@@ -273,25 +291,41 @@ private struct TimerRow: View {
 }
 
 
+private struct QuickEntryField:View {
+    @State private var input = ""
+    @FocusState private var focused: Bool
+    var autofocus = false
+    let run: (QuickEntry)->Void
+    func start() {
+        guard let entry = QuickEntry(input) else { return }
+        input = ""; focused = false; run(entry)
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text("Quick Timer").font(.subheadline.bold())
+            HStack {
+                TextField("12m or Tea 3m",text:$input).textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Timer name and duration").focused($focused).submitLabel(.go).onSubmit(start)
+                Button("Start",action:start).font(.subheadline.bold()).foregroundStyle(sea)
+                    .frame(minWidth:68,minHeight:44).background(dialAccent.opacity(0.1),in:Capsule())
+                    .disabled(QuickEntry(input) == nil)
+            }
+            if !input.isEmpty && QuickEntry(input) == nil {
+                Text("Try 12m, Tea 3m, or 1h 15m.").font(.caption).foregroundStyle(dim)
+            }
+        }.onAppear { if autofocus { focused = true } }
+    }
+}
+
 struct QuickPanel:View {
     @Environment(\.dismiss) var dismiss
-    @State private var input = ""
-    @FocusState private var focus:Bool
-    let run:(Int)->Void
+    let run:(QuickEntry)->Void
     var body:some View {
         NavigationStack {
-            VStack(spacing:18) {
-                Text(display(Double(quickSeconds(input) ?? 0))).digits(64)
-                TextField("1530",text:$input).keyboardType(.numberPad).focused($focus)
-                    .multilineTextAlignment(.center).font(.title2).textFieldStyle(.roundedBorder)
-                Text("Enter HHMMSS from the right. 1530 gives 15 min 30 sec.").font(.footnote)
-                Action("Start","play.fill",orange) {
-                    guard let n = quickSeconds(input) else { return }
-                    run(n); dismiss()
-                }.disabled(quickSeconds(input) == nil)
+            VStack {
+                QuickEntryField(autofocus:true) { entry in run(entry); dismiss() }
                 Spacer()
             }.padding().navigationTitle("Quick timer").toolbar { Button("Cancel") { dismiss() } }
-                .onAppear { focus = true }
         }
     }
 }
@@ -303,14 +337,34 @@ struct TimelinePanel:View {
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let active = store.data.sessions.filter { !$0.stopwatch && $0.active && !$0.done(tick.date) }
                 .sorted { $0.finishDate < $1.finishDate }
+            let scheduled = active.filter { $0.cohort != nil && $0.waiting(tick.date) }.sorted { ($0.anchor ?? .distantFuture) < ($1.anchor ?? .distantFuture) }
+            let justStarted = active.filter { t in
+                guard t.cohort != nil, let anchor = t.anchor else { return false }
+                return (0..<15).contains(tick.date.timeIntervalSince(anchor))
+            }
+            if !justStarted.isEmpty {
+                Text("Start "+justStarted.map(\.name).joined(separator:", ")+" now").font(.headline)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
+            if let next = scheduled.first, let start = next.anchor {
+                HStack {
+                    Text("Next: start "+next.name).font(.subheadline.bold())
+                    Spacer()
+                    Text(planTime(start,relativeTo:tick.date,use24:store.data.use24)).monospacedDigit()
+                }.panel()
+            }
             if active.count > 1 {
                 DisclosureGroup("Timeline · \(active.count)") {
                     ForEach(active) { t in
                         HStack {
                             Text(t.name)
                             Spacer()
-                            if t.waiting(tick.date), let start = t.anchor { Text(start,style:.time); Image(systemName:"arrow.right") }
-                            Text(t.finishDate.formatted(date:.abbreviated,time:.standard))
+                            VStack(alignment:.trailing,spacing:4) {
+                                if let start = t.anchor, t.cohort != nil {
+                                    Text("Start "+planTime(start,relativeTo:tick.date,use24:store.data.use24))
+                                }
+                                Text("Finish "+planTime(t.finishDate,relativeTo:tick.date,use24:store.data.use24))
+                            }
                         }.font(.caption).monospacedDigit().padding(.vertical,4)
                         if let token = t.cohort, active.last(where:{$0.cohort == token})?.id == t.id,
                            active.filter({$0.cohort == token}).count > 1 {
@@ -334,4 +388,3 @@ struct TimelinePanel:View {
 extension Session {
     var finishDate:Date { deadline ?? (anchor ?? Date()).addingTimeInterval(total-bank) }
 }
-

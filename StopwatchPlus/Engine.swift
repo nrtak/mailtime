@@ -76,7 +76,7 @@ public struct Session: Codable, Identifiable {
     public func elapsed(_ now: Date) -> Double {
         bank + (anchor.map { max(0, now.timeIntervalSince($0)) } ?? 0)
     }
-    public func done(_ now: Date) -> Bool { !stopwatch && elapsed(now) >= total }
+    public func done(_ now: Date) -> Bool { !stopwatch && elapsed(now) + 0.000001 >= total }
     public func lapTime(_ now: Date) -> Double { max(0,elapsed(now) - (splits.last?.stamp ?? 0)) }
     public var best: Double? { splits.map(\.duration).min() }
     public mutating func toggle(_ now: Date) {
@@ -105,7 +105,7 @@ public struct Session: Codable, Identifiable {
         var remaining = elapsed(now)
         for index in 0..<count {
             let span = length(index)
-            if remaining < span { return (index,span-remaining) }
+            if remaining + 0.000001 < span { return (index,span-remaining) }
             remaining -= span
         }
         return (count,0)
@@ -116,7 +116,7 @@ public struct Session: Codable, Identifiable {
         guard p.index < count else { return }
         let change = skip ? -p.left : max(min(0,1-p.left),amount)
         adjustments[p.index,default:0] += change
-        if !skip || budget != true { cohort = nil }
+        if !skip || budget != true || p.index+1 == count { cohort = nil }
         if skip && budget == true && p.index+1 < count {
             let extra = p.left / Double(count-p.index-1)
             for i in (p.index+1)..<count { adjustments[i,default:0] += extra }
@@ -126,7 +126,7 @@ public struct Session: Codable, Identifiable {
         guard !stopwatch, let origin = anchor, !done(now) else { return [] }
         let start = origin.addingTimeInterval(-bank)
         var events: [(String,Date)] = []
-        if waiting(now) { events.append(("Start now",origin)) }
+        if waiting(now) { events.append(("Start "+name+" now",origin)) }
         var end = 0.0
         for index in 0..<count {
             end += length(index)
@@ -152,8 +152,10 @@ public struct Tally: Codable, Identifiable {
     public var previous: Int?
     public init(_ name:String) { self.name = name }
     public mutating func set(_ next:Int) {
+        let updated = min(999999999,max(0,next))
+        guard value != updated else { return }
         previous = value
-        value = min(999999999,max(0,next))
+        value = updated
     }
     public mutating func undo() {
         if let previous { value = previous; self.previous = nil }
@@ -176,9 +178,9 @@ public struct Record: Identifiable, Codable {
 public struct Ledger: Codable {
     public var sessions: [Session] = [
         Session("Main"), Session("Training"),
-        Session("Focus session",[Phase("Focus",1500)]),
-        Session("Tea steep",[Phase("Steep",180)]),
-        Session("Workout intervals",[Phase("Work",40),Phase("Rest",20)],8)
+        Session("Example 1",[Phase("Focus",1500)]),
+        Session("Example 2",[Phase("Steep",180)]),
+        Session("Example 3",[Phase("Work",40),Phase("Rest",20)],8)
     ]
     public var counters = [Tally("Reps"),Tally("Glasses of water")]
     public var cities = ["Asia/Tokyo","Europe/London","America/New_York"]
@@ -188,6 +190,8 @@ public struct Ledger: Codable {
     var groups:[TimerGroup]?
     var theme:String?
     var face:String?
+    var clockStyle:String?
+    var clockColor:String?
     var accent:Int?
     var confirmOff:Bool?
     var showLive: Bool?
@@ -210,9 +214,9 @@ public struct Ledger: Codable {
         counters[1].goal = 8
     }
     public mutating func archive(_ s: Session, at date: Date) {
-        guard remember, s.started, !s.recorded else { return }
+        guard remember, s.started, !s.waiting(date), !s.recorded else { return }
         let finished = s.done(date)
-        let end = finished ? date.addingTimeInterval(s.total-s.elapsed(date)) : date
+        let end = finished && s.active ? date.addingTimeInterval(s.total-s.elapsed(date)) : date
         history.insert(Record(name:s.name,date:end,duration:finished ? s.total : s.elapsed(date),
                               action:s.stopwatch ? "Stopwatch" : (finished ? "Completed":"Cancelled"),splits:s.splits),at:0)
         history = Array(history.prefix(300))
@@ -245,6 +249,36 @@ struct TimerGroup:Identifiable,Codable {
     var simultaneous:Bool
 }
 
+struct QuickEntry {
+    let name: String
+    let seconds: Int
+    private static let suffix = try? NSRegularExpression(pattern:#"(?:^|\s)((?:[0-9]{1,6}h\s*)?(?:[0-9]{1,6}m\s*)?(?:[0-9]{1,6}s)?|[0-9]{1,6})$"#,options:.caseInsensitive)
+    private static let units = try? NSRegularExpression(pattern:#"([0-9]+)([hms])"#,options:.caseInsensitive)
+
+    init?(_ input: String) {
+        let text = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 120,
+              let match = Self.suffix?.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),
+              let range = Range(match.range(at:1),in:text) else { return nil }
+        let title = text[..<range.lowerBound].trimmingCharacters(in:.whitespacesAndNewlines)
+        guard title.range(of:#"(?:^|\s)[0-9]+[hms]\s*$"#,options:[.regularExpression,.caseInsensitive]) == nil else { return nil }
+        let duration = String(text[range]).lowercased()
+        if let n = quickSeconds(duration) { seconds = n }
+        else {
+            let raw = duration as NSString
+            var sum = 0
+            for part in Self.units?.matches(in:duration,range:NSRange(location:0,length:raw.length)) ?? [] {
+                guard let n = Int(raw.substring(with:part.range(at:1))) else { return nil }
+                let unit = raw.substring(with:part.range(at:2))
+                sum += n * (unit == "h" ? 3600 : unit == "m" ? 60 : 1)
+            }
+            guard (1...359999).contains(sum) else { return nil }
+            seconds = sum
+        }
+        name = title
+    }
+}
+
 func quickSeconds(_ input:String) -> Int? {
     guard (1...6).contains(input.count), input.allSatisfy({ $0.isASCII && $0.isNumber }),
           let n = Int(input), n > 0, n%100 < 60, (n/100)%100 < 60 else { return nil }
@@ -272,4 +306,3 @@ extension Ledger {
         return true
     }
 }
-

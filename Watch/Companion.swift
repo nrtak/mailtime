@@ -29,7 +29,7 @@ import SwiftUI
                             }.buttonStyle(.bordered)
                         }
                     }
-                    Button("Start stopwatch") { link.send("quick",minutes:0) }.tint(.orange)
+                    Button("Start stopwatch") { link.send("quick",minutes:0) }.tint(Color(red:8/255,green:191/255,blue:188/255))
                     ForEach([5,15],id:\.self) { n in Button("\(n) minutes") { link.send("quick",minutes:n) } }
                     Button("Refresh") { link.send("refresh") }
                 }.disabled(link.busy).navigationTitle("Calico Clock")
@@ -91,4 +91,3 @@ final class Phone:NSObject,ObservableObject,WCSessionDelegate {
         }
     }
 }
-

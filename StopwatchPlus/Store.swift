@@ -23,20 +23,26 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             let pending = await center.pendingNotificationRequests()
             guard token == generation else { return }
             center.removePendingNotificationRequests(withIdentifiers:pending.map(\.identifier).filter { $0.hasPrefix("tick.") })
-            var finals: [(Session,String,Date)] = []
+            var milestones: [(Session,String,Date)] = []
             var extra: [(Session,String,Date)] = []
             let now = Date()
             for s in sessions {
                 var cues = s.cues(now,limit:61)
-                if let final = cues.popLast() { finals.append((s,final.0,final.1)) }
-                for cue in cues { extra.append((s,cue.0,cue.1)) }
+                if let final = cues.popLast() { milestones.append((s,final.0,final.1)) }
+                for cue in cues {
+                    if s.waiting(now) && cue.1 == s.anchor {
+                        milestones.append((s,cue.0,cue.1))
+                    } else {
+                        extra.append((s,cue.0,cue.1))
+                    }
+                }
             }
-            if finals.isEmpty { status(nil); return }
+            if milestones.isEmpty { status(nil); return }
             guard permission.authorizationStatus == .authorized || permission.authorizationStatus == .provisional else {
                 status("Timer alerts are off. Enable notifications in Settings.")
                 return
             }
-            let queue = finals.sorted { $0.2 < $1.2 } + extra.sorted { $0.2 < $1.2 }
+            let queue = milestones.sorted { $0.2 < $1.2 } + extra.sorted { $0.2 < $1.2 }
             status(queue.count > 60 ? "Only 60 alerts scheduled. Reopen Calico Clock to load later steps." : nil)
             for (n,item) in queue.prefix(60).enumerated() {
                 guard token == generation else { return }
@@ -151,7 +157,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         data.archive(s,at:Date())
         let record = data.history.first?.id
         undoState = (s,before == record ? nil:record)
-        if delete || s.deadline != nil { data.sessions.remove(at:i) }
+        if delete || s.deadline != nil || (s.quick == true && s.favorite != true && !restart) { data.sessions.remove(at:i) }
         else {
             data.sessions[i].reset()
             if restart { data.sessions[i].toggle(Date()) }
@@ -200,4 +206,3 @@ final class WatchLink:NSObject,WCSessionDelegate {
         }
     }
 }
-

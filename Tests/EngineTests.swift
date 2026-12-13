@@ -280,7 +280,10 @@ extension EngineTests {
         XCTAssertFalse(data.shift(group,by:-70,now:at(5)))
         XCTAssertEqual(data.sessions[0].anchor,at(60))
         XCTAssertTrue(data.shift(group,by:30,now:at(10)))
-        XCTAssertEqual(data.sessions.map(\.finishDate),[at(150),at(150)])
+        let finishes = try data.sessions.map { session in
+            try XCTUnwrap(session.cues(at(10)).first { $0.0 == "Finished" }?.1)
+        }
+        XCTAssertEqual(finishes,[at(150),at(150)])
         for i in data.sessions.indices { data.sessions[i].reset() }
         XCTAssertTrue(data.coordinate(ids,by:zero,now:zero,together:true))
         XCTAssertEqual(data.sessions.map(\.anchor),[zero,zero])

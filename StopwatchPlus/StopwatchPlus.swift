@@ -3,47 +3,54 @@ import UIKit
 import AlarmKit
 
 struct Look {
-    static let names = ["Classic","Arctic","Midnight","Monochrome","Matcha","OLED"]
     static let turquoise = 0x08BFBC
     static let tealText = 0x006B69
-    static let accents = [turquoise,0xEDE4D5,0x85CCFF,0xFFDA78,0xD2A6FF]
-    static var current = Look(nil,nil)
-    let dark:Bool
-    let colors:[Int]
-    init(_ name:String?,_ accent:Int?) {
-        dark = name == "Midnight" || name == "OLED"
-        switch name {
-        case "Arctic": colors = [0x20649B,0x94D4FF,0x193D5C,0xF0F6FB,0xFFFFFF]
-        case "Midnight": colors = [Self.turquoise,Self.turquoise,0x17304A,0x142338,0x091322]
-        case "Monochrome": colors = [0x333333,0xEEEEEE,0x161616,0xEEEEEE,0xFFFFFF]
-        case "Matcha": colors = [Self.tealText,Self.turquoise,0x353331,0xF5F0E6,0xFFFDF7]
-        case "OLED":
-            let c = Self.accents[min(4,max(0,accent ?? 0))]
-            colors = [c,c,0x181818,0x121212,0]
-        default: colors = [Self.tealText,Self.turquoise,0x302E2B,0xF8F7F5,0xFFFFFF]
-        }
-    }
-    func color(_ i:Int) -> Color {
-        Self.rgb(colors[i])
+    static func adaptive(_ light:Int,_ dark:Int) -> Color {
+        Color(uiColor:UIColor { traits in
+            let n = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red:CGFloat(n>>16)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
+        })
     }
     static func rgb(_ n:Int) -> Color {
         return Color(red:Double(n>>16)/255,green:Double((n>>8)&255)/255,blue:Double(n&255)/255)
     }
 }
-var sea:Color { Look.current.color(0) }
-var actionFill:Color { Look.current.color(1) }
-var heroSurface:Color { Look.current.color(2) }
-var milk:Color { Look.current.color(3) }
-var paper:Color { Look.current.color(4) }
-var ink:Color { Look.current.dark ? .white:Look.rgb(0x2A2826) }
-var dim:Color { Look.current.dark ? .white.opacity(0.72):Look.rgb(0x635F5B) }
+enum AppTheme:String,CaseIterable {
+    case light = "Light", dark = "Dark", system = "System"
+    var scheme:ColorScheme? {
+        switch self {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return nil
+        }
+    }
+}
+extension Ledger {
+    var appearance:AppTheme {
+        if let theme, let selected = AppTheme(rawValue:theme) { return selected }
+        if clockLighting == "Dark" { return .dark }
+        if clockLighting == "Light" { return .light }
+        switch theme {
+        case "OLED","Midnight": return .dark
+        case "Classic","Monochrome","Matcha","Arctic": return .light
+        default: return .system
+        }
+    }
+}
+var sea:Color { Look.adaptive(Look.tealText,Look.turquoise) }
+var actionFill:Color { brandFill }
+var heroSurface:Color { Look.adaptive(0x302E2B,0x272827) }
+var milk:Color { Look.adaptive(0xF8F7F5,0x202121) }
+var paper:Color { Look.adaptive(0xFFFFFF,0x101111) }
+var ink:Color { Look.adaptive(0x2A2826,0xFAFAF9) }
+var dim:Color { Look.adaptive(0x635F5B,0xC7C5C2) }
 var ruleColor:Color { ink.opacity(0.13) }
 var brandFill:Color { Look.rgb(Look.turquoise) }
-var brandText:Color { Look.current.dark ? brandFill : Look.rgb(Look.tealText) }
-var dialAccent:Color { Look.current.colors[1] == Look.turquoise ? brandFill : sea }
+var brandText:Color { sea }
+var dialAccent:Color { brandFill }
 var palette:[Color] {
-    let values = Look.current.dark ? [Look.turquoise,0xD4D0CA,0xC9ACFF,0x95D1FF,0xFFADCD] : [Look.turquoise,0x555350,0x70519F,0x316793,0xA53D6A]
-    return values.map { Look.rgb($0) }
+    [brandFill,Look.adaptive(0x555350,0xD4D0CA),Look.adaptive(0x70519F,0xC9ACFF),
+     Look.adaptive(0x316793,0x95D1FF),Look.adaptive(0xA53D6A,0xFFADCD)]
 }
 
 extension View {
@@ -97,14 +104,14 @@ enum Page: String, CaseIterable, Identifiable {
     }
 }
 enum Sheet: Identifiable {
-    case quick, settings, together, history, saved, save(Record), alarm(Wake), city, session(Session), counter(Tally)
+    case settings, together, history, saved, save(Record), alarm(Wake), city, session(Session), counter(Tally)
     var id: String { String(describing:self) }
 }
 
 @main struct StopwatchPlusApp: App {
     @StateObject private var store = Store.shared
     var body: some Scene {
-        WindowGroup { Dashboard().environmentObject(store).preferredColorScheme(["OLED","Midnight"].contains(store.data.theme ?? "") ? .dark:.light).tint(sea) }
+        WindowGroup { Dashboard().environmentObject(store).preferredColorScheme(store.data.appearance.scheme).tint(sea) }
     }
 }
 
@@ -117,7 +124,6 @@ struct Dashboard: View {
         let target = choice == "Last used" ? defaults.string(forKey:"clock.lastTab") : choice
         return Page(rawValue:target ?? "") ?? .clock
     }()
-    @State var selected: UUID?
     @State var sheet: Sheet?
     @State var folder = "All"
     @State private var focusTimer: UUID?
@@ -128,11 +134,12 @@ struct Dashboard: View {
             }
         }
         .onChange(of:page,initial:true) { _,tab in UserDefaults.standard.set(tab.rawValue,forKey:"clock.lastTab") }
-        .id((store.data.theme ?? "")+String(store.data.accent ?? 0))
-        .fullScreenCover(item:$store.expanded) { target in BigFace(target:target) }
+        .fullScreenCover(item:$store.expanded) { target in
+            if target.session == nil { ClockStage(bedside:target.bedside) }
+            else { BigFace(target:target) }
+        }
         .sheet(item:$sheet) { item in
             switch item {
-            case .quick: QuickPanel { entry in folder = "All"; focusTimer = store.startQuick(entry.seconds,name:entry.name) }
             case .history: History()
             case .together: FinishTogether()
             case .alarm(let alarm): AlarmEditor(draft:alarm)
@@ -142,7 +149,7 @@ struct Dashboard: View {
             case .city: CityPicker()
             case .session(let s): Editor(draft:s) { new in
                 store.save(new)
-                if new.stopwatch { selected = new.id } else { folder = "All"; focusTimer = new.id }
+                if !new.stopwatch { folder = "All"; focusTimer = new.id }
             }
             case .counter(let t): CounterEditor(draft:t)
             }
@@ -177,19 +184,21 @@ struct Dashboard: View {
                         HStack(spacing:10) {
                             Brand()
                             Spacer()
-                            Button { sheet = .saved } label: { RoundIcon(symbol:"bookmark") }
-                                .accessibilityLabel("Saved sessions")
+                            if tab != .alarms {
+                                Button { sheet = .saved } label: { RoundIcon(symbol:"bookmark") }
+                                    .accessibilityLabel("Saved sessions")
+                            }
                             Button { sheet = .settings } label: { RoundIcon(symbol:"gearshape") }
                                 .accessibilityLabel("Settings")
                         }.id("top")
                         HStack {
                             Text(tab.rawValue).font(.system(size:40,weight:.bold)).tracking(-1.5).minimumScaleFactor(0.65).lineLimit(1)
                             Spacer()
-                            if tab != .timers && !(tab == .alarms && (store.data.alarms ?? []).isEmpty) {
+                            if tab != .watch && tab != .timers && tab != .alarms {
                                 Button {
                                     switch tab {
                                     case .alarms: sheet = .alarm(Wake())
-                                    case .watch: sheet = .session(Session(""))
+                                    case .watch: break
                                     case .count: sheet = .counter(Tally(""))
                                     case .clock: sheet = .city
                                     case .timers: break
@@ -209,7 +218,7 @@ struct Dashboard: View {
                             }.panel()
                         }
                         switch tab {
-                        case .watch: Watches(selected:$selected,sheet:$sheet)
+                        case .watch: Watches(sheet:$sheet)
                         case .timers: Timers(sheet:$sheet,folder:$folder,focused:$focusTimer)
                         case .alarms: Alarms(sheet:$sheet)
                         case .clock: Clocks()
@@ -224,7 +233,7 @@ struct Dashboard: View {
                             HStack {
                                 ForEach(active) { s in
                                     Button {
-                                        if s.stopwatch { selected = s.id; page = .watch }
+                                        if s.stopwatch { page = .watch }
                                         else { folder = "All"; focusTimer = s.id; page = .timers }
                                     } label: {
                                         TimelineView(.periodic(from:.now,by:1)) { tick in
@@ -253,6 +262,9 @@ struct Dial:View {
     var clock = false
     var numbered = false
     var accent: Color? = nil
+    var numerals:String? = nil
+    var markers:String? = nil
+    var hands:String? = nil
     var body: some View {
         Canvas { ctx,size in
             let mid = CGPoint(x:size.width/2,y:size.height/2)
@@ -275,15 +287,21 @@ struct Dial:View {
                 let major = i%15 == 0
                 let t = Double(i)/3
                 let color: Color = !clock && t <= hand ? dialAccent : ink.opacity(major ? 0.88:i%3 == 0 ? 0.48:0.22)
-                line(point(t,r-(major ? 16:i%3 == 0 ? 10:5)),point(t,r),color,major ? 2.4:1.25)
-                if major && (i%45 == 0 || (clock && numbered)) {
+                if clock && markers == "Dots" {
+                    if major { dot(point(t,r-4),3,color) }
+                } else if !clock || (markers != "None" && (markers != "Hours" || major)) {
+                    line(point(t,r-(major ? 16:i%3 == 0 ? 10:5)),point(t,r),color,major ? 2.4:1.25)
+                }
+                if major && numerals != "None" && (i%45 == 0 || (clock && (numbered || numerals == "All" || numerals == "Roman"))) {
                     let n = clock ? (i == 0 ? 12:i/15) : (i == 0 ? 60:i/3)
-                    ctx.draw(Text(String(n)).font(.system(size:13,weight:.semibold,design:.rounded)).foregroundColor(dim),at:point(t,r-32))
+                    let title = clock && numerals == "Roman" ? ["XII","I","II","III","IV","V","VI","VII","VIII","IX","X","XI"][i/15]:String(n)
+                    ctx.draw(Text(title).font(.system(size:min(13,r*0.13),weight:.semibold,design:.rounded)).foregroundColor(dim),at:point(t,max(r*0.62,r-32)))
                 }
             }
             if clock {
-                line(mid,point(seconds/720,r*0.45),ink,7)
-                line(mid,point(seconds/60,r*0.67),accent ?? ink,4)
+                let factor:CGFloat = (hands == "Slim" ? 0.5:hands == "Bold" ? 1.5:1)*min(1,r/80)
+                line(mid,point(seconds/720,r*0.45),ink,7*factor)
+                line(mid,point(seconds/60,r*0.67),accent ?? ink,4*factor)
                 line(point(hand,-20),point(hand,r-18),accent ?? dialAccent,2)
                 dot(mid,6,accent ?? dialAccent)
             } else {
@@ -310,6 +328,7 @@ struct Brand: View {
 struct DisplayTarget:Identifiable {
     let id = UUID()
     let session:UUID?
+    var bedside = false
 }
 struct Expand:View {
     @EnvironmentObject var store:Store
@@ -356,7 +375,7 @@ struct BigFace:View {
                     let layout = wide ? AnyLayout(HStackLayout()):AnyLayout(VStackLayout())
                     layout {
                         if face == "Analog" {
-                            Dial(seconds:session == nil ? dialSeconds(now):time,clock:session == nil,numbered:session == nil && store.data.clockStyle == ClockLayout.numbered.rawValue,accent:session == nil ? ClockTint(rawValue:store.data.clockColor ?? "")?.hand : nil)
+                            Dial(seconds:session == nil ? dialSeconds(now):time,clock:session == nil,numbered:session == nil && store.data.clockStyle == ClockLayout.numbered.rawValue,accent:session == nil ? brandFill:nil)
                         } else if face == "Circular" {
                             let fraction = total > 0 ? min(1,elapsed/total):(session == nil ? now.timeIntervalSince1970:elapsed).truncatingRemainder(dividingBy:60)/60
                             ZStack {

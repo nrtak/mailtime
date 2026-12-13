@@ -60,9 +60,9 @@ struct QuickRun: LiveActivityIntent {
         let store = Store.shared
         guard (0...1440).contains(minutes) else { throw CocoaError(.coderInvalidValue) }
         if minutes == 0 {
-            var s = store.data.sessions.first { $0.stopwatch && $0.name == "Quick stopwatch" && !$0.started } ?? Session("Quick stopwatch")
-            s.toggle(Date())
-            store.save(s)
+            if let watch = store.data.sessions.first(where:{ $0.stopwatch }), !watch.active {
+                store.change(watch) { $0.toggle(Date()) }
+            }
         } else { store.startQuick(minutes*60) }
         await Alerts.shared.finishScheduling()
         await store.liveTask?.value
@@ -76,9 +76,20 @@ struct QuickShortcuts:AppShortcutsProvider {
     static var appShortcuts:[AppShortcut] {
         AppShortcut(intent:QuickRun(5),phrases:["Start five minutes in \(.applicationName)"],shortTitle:"Five minutes",systemImageName:"timer")
         AppShortcut(intent:BeginWatch(),phrases:["Start a stopwatch in \(.applicationName)"],shortTitle:"Start stopwatch",systemImageName:"stopwatch")
+        AppShortcut(intent:RepeatCalicoTimer(),phrases:["Repeat my timer in \(.applicationName)"],shortTitle:"Repeat timer",systemImageName:"arrow.clockwise")
     }
 }
-struct BeginWatch:AppIntent {
+struct RepeatCalicoTimer:LiveActivityIntent {
+    static var title:LocalizedStringResource = "Repeat last timer"
+    @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
+        let store = Store.shared
+        guard store.repeatTimer() != nil else { return .result(dialog:"Finish a timer first.") }
+        await Alerts.shared.finishScheduling()
+        await store.liveTask?.value
+        return .result(dialog:"Timer started.")
+    }
+}
+struct BeginWatch:LiveActivityIntent {
     static var title:LocalizedStringResource = "Start stopwatch"
     @MainActor func perform() async throws -> some IntentResult {
         _ = try await QuickRun(0).perform()
@@ -86,4 +97,3 @@ struct BeginWatch:AppIntent {
     }
 }
 #endif
-

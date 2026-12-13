@@ -1,10 +1,14 @@
 import SwiftUI
+import ActivityKit
 import UIKit
 import AVFoundation
 import UniformTypeIdentifiers
 
 struct Editor: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) var dismiss
+    @EnvironmentObject var store:Store
+    @State private var deleting = false
     @State var draft: Session
     var commit:(Session)->Void
     @State private var routine = false
@@ -53,7 +57,7 @@ struct Editor: View {
                                     DurationPart(seconds:$draft.steps[0].seconds,unit:60,limit:59,label:"Min")
                                     DurationPart(seconds:$draft.steps[0].seconds,unit:1,limit:59,label:"Sec")
                                 }
-                                Button("Intervals & repeats",systemImage:"repeat") { routine = true }
+                                Button("Advanced · Intervals and repeats",systemImage:"repeat") { routine = true }
                             }
                         } else {
                         Section("Templates") {
@@ -107,12 +111,12 @@ struct Editor: View {
                     }
                     Section {
                         DisclosureGroup("Timer options") {
-                        TextField("Folder (optional)",text:$draft.folder)
+
                         HStack {
                             ForEach(palette.indices,id:\.self) { i in
                                 Button { draft.tint = i } label: {
                                     Circle().fill(palette[i]).frame(width:34,height:34).overlay {
-                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 || Look.current.dark ? Color.black:Color.white) }
+                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 || scheme == .dark ? Color.black:Color.white) }
                                     }.frame(maxWidth:.infinity)
                                 }.buttonStyle(.borderless).accessibilityLabel(["Calico turquoise","Graphite","Violet","Blue","Pink"][i])
                             }
@@ -138,6 +142,12 @@ struct Editor: View {
                         Toggle("Speak alerts while open",isOn:$draft.talk).tint(dialAccent)
                         }
                     }
+                }
+                if !draft.stopwatch && store.data.sessions.contains(where:{ $0.id == draft.id }) {
+                    Button("Delete timer",role:.destructive) { deleting = true }
+                        .confirmationDialog("Delete timer?",isPresented:$deleting) {
+                            Button("Delete timer",role:.destructive) { store.reset(draft,delete:true); dismiss() }
+                        }
                 }
             }
             .fileImporter(isPresented:$chooseAudio,allowedContentTypes:[.wav]) { result in
@@ -182,7 +192,7 @@ struct CounterEditor:View {
         NavigationStack {
             Form {
                 TextField("Name",text:$draft.name)
-                DisclosureGroup("Step & goal") {
+                DisclosureGroup("Advanced · Step and goal") {
                 Stepper("Step   \(draft.step)",value:$draft.step,in:1...1000)
                 LabeledContent("Goal") { TextField("0",value:$draft.goal,format:.number).keyboardType(.numberPad).multilineTextAlignment(.trailing) }
                 Text("Set a goal of 0 for open-ended counting.").font(.footnote)
@@ -250,17 +260,10 @@ struct Preferences: View {
                     ClockAppearanceSettings().listRowInsets(EdgeInsets(top:10,leading:12,bottom:8,trailing:12))
                     Toggle("24-hour clock",isOn:$store.data.use24).tint(dialAccent)
                     OpeningTabPicker(choice:$openingTab)
+                    AdvancedClockSettings()
                 }
                 Section("Appearance") {
-                    Picker("Theme",selection:Binding(get:{store.data.theme ?? "Classic"},set:{store.data.theme = $0; store.persist()})) {
-                        ForEach(Look.names,id:\.self) { Text($0) }
-                    }
-                    if store.data.theme == "OLED" {
-                        Picker("Accent",selection:Binding(get:{store.data.accent ?? 0},set:{store.data.accent = $0; store.persist()})) {
-                            ForEach(Look.accents.indices,id:\.self) { i in Text(["Calico turquoise","Ivory","Sky","Gold","Lilac"][i]).tag(i) }
-                        }
-                    }
-                    Picker("Full screen",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
+                    Picker("Timer and stopwatch full screen",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
                         ForEach(["Digital","Analog","Circular","Minimal"],id:\.self) { Text($0) }
                     }
                 }
@@ -271,7 +274,18 @@ struct Preferences: View {
                     store.persist()
                     store.syncActivities()
                 })).tint(dialAccent)
-                Text("Show session names and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
+                if store.data.showLive != false && !ActivityAuthorizationInfo().areActivitiesEnabled {
+                    Button("Allow Live Activities in iPhone Settings") {
+                        if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                } else {
+                    Text("Start a timer or stopwatch to show its name and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
+                }
+                } else {
+                    Label("Live Activities need the full app build.",systemImage:"info.circle").font(.footnote)
+                }
+                Picker("Widget timer sound",selection:Binding(get:{store.data.quickTone ?? .chime},set:{store.data.quickTone = $0; store.persist()})) {
+                    ForEach(Tone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }
                 Toggle("Confirm before turning off repeats",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})).tint(dialAccent)
                 Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(dialAccent)
@@ -306,33 +320,6 @@ enum AlertFiles {
         else { throw CocoaError(.fileReadCorruptFile) }
         let name = UUID().uuidString+".wav"
         try FileManager.default.copyItem(at:source,to:folder().appendingPathComponent(name))
-        return name
-    }
-    static func sunrise() throws -> String {
-        let name = "Sunrise.wav"
-        let url = try folder().appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath:url.path) { return name }
-        let rate = 16000
-        let n = rate*18
-        var bytes = Data("RIFF".utf8)
-        func word<T:FixedWidthInteger>(_ value:T) {
-            var little = value.littleEndian
-            withUnsafeBytes(of:&little) { bytes.append(contentsOf:$0) }
-        }
-        word(UInt32(36+n*2))
-        bytes.append(Data("WAVEfmt ".utf8))
-        word(UInt32(16)); word(UInt16(1)); word(UInt16(1))
-        word(UInt32(rate)); word(UInt32(rate*2)); word(UInt16(2)); word(UInt16(16))
-        bytes.append(Data("data".utf8)); word(UInt32(n*2))
-        let notes = [523.25,659.25,783.99,659.25]
-        for i in 0..<n {
-            let time = Double(i)/Double(rate)
-            let local = time.truncatingRemainder(dividingBy:0.75)
-            let envelope = min(1,local*30,(0.75-local)*25)*exp(-3*local)
-            let carrier = sin(2*Double.pi*notes[Int(time/0.75)%4]*local)
-            word(Int16((3000+time*1400)*envelope*carrier))
-        }
-        try bytes.write(to:url,options:.atomic)
         return name
     }
 }

@@ -300,7 +300,7 @@ struct SyncSettings:View {
                 }.disabled(store.syncing)
             }
             if !store.syncStatus.isEmpty { Text(store.syncStatus).font(.footnote) }
-        } header:{ Text("Saved session sync") } footer:{
+        } header:{ Text("iCloud Drive · Saved sessions") } footer:{
             Text("Optional. Choose the same private iCloud Drive folder on each device. Saved records, notes and deletions sync on launch, on return and after edits. Disconnecting keeps existing copies. Anyone with folder access can read these files.")
         }.fileImporter(isPresented:$choose,allowedContentTypes:[.folder]) { result in
             do {

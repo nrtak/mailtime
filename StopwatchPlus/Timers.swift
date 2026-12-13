@@ -7,48 +7,28 @@ struct Timers: View {
     @Binding var focused: UUID?
 
     var body: some View {
-        let all = store.data.sessions.filter { !$0.stopwatch }
+        let list = store.data.sessions.filter { !$0.stopwatch }
             .sorted { $0.favorite == true && $1.favorite != true }
-        let folders = Set(all.map(\.folder)).subtracting(["All",""]).sorted()
-        let list = all.filter { folder == "All" || !folders.contains(folder) || $0.folder == folder }
+        let current = list.first(where: { $0.id == focused }) ?? list.first(where: { $0.active }) ?? list.first
         VStack(spacing:10) {
-            if let current = list.first(where: { $0.id == focused }) ?? list.first {
+            if let current {
                 TimerHero(timer:current)
-                if current.started && !current.waiting(Date()) { SaveButton(session:current,sheet:$sheet).id(current.id) }
             }
-            QuickEntryField { entry in
-                folder = "All"
-                focused = store.startQuick(entry.seconds,name:entry.name)
-            }
-            TimelinePanel()
-            QuickBar { seconds in
-                folder = "All"
-                focused = store.startQuick(seconds)
-            }
-            HStack(spacing:8) {
-                Text(folders.contains(folder) ? folder:"My timers").lineLimit(1).font(.title2.bold()).tracking(-0.6)
+            HStack {
+                Text("My timers").font(.title2.bold())
                 Spacer()
-                Menu {
-                    Button("Start or Finish Together",systemImage:"clock.badge.checkmark") { sheet = .together }
-                    if !folders.isEmpty {
-                        Picker("Folder",selection:$folder) {
-                            ForEach(["All"] + folders,id:\.self) { name in Text(name).tag(name) }
-                        }
-                    }
-                } label: { Image(systemName:"ellipsis.circle").frame(width:44,height:44) }.accessibilityLabel("Timer groups and folders")
                 Button {
-                    var timer = Session("",[Phase("Timer",300)])
-                    if folders.contains(folder) { timer.folder = folder }
+                    let timer = Session("",[Phase("Timer",300)])
                     sheet = .session(timer)
                 } label: {
-                    Label("New timer",systemImage:"plus").font(.subheadline.bold()).frame(minHeight:44)
+                    Text("New timer").font(.subheadline.bold()).frame(minHeight:44)
                 }.foregroundStyle(sea)
             }.padding(.top,6)
             if let first = list.first {
                 VStack(spacing:0) {
                     ForEach(list) { timer in
                         if timer.id != first.id { Divider() }
-                        TimerRow(timer:timer,selected:timer.id == (list.first(where:{$0.id == focused}) ?? first).id,
+                        TimerRow(timer:timer,selected:timer.id == current?.id,
                                  select:{ focused = timer.id }, edit:{ sheet = .session($0) })
                     }
                 }
@@ -56,19 +36,6 @@ struct Timers: View {
                 .overlay(RoundedRectangle(cornerRadius:18).stroke(ruleColor))
             }
         }
-    }
-}
-
-private struct QuickBar:View {
-    let run:(Int)->Void
-    var body:some View {
-        HStack(spacing:6) {
-            ForEach([1,5,10,15],id:\.self) { n in
-                Button { run(n*60) } label: {
-                    Text("\(n)m").frame(maxWidth:.infinity,minHeight:44).background(milk,in:Capsule())
-                }.accessibilityLabel("Start \(n) minute timer")
-            }
-        }.font(.subheadline.bold()).foregroundStyle(sea)
     }
 }
 
@@ -87,6 +54,7 @@ extension Store {
             t = old
         }
         t.quick = true
+        t.tone = data.quickTone ?? .chime
         t.toggle(now)
         save(t)
         return t.id
@@ -136,7 +104,9 @@ private struct TimerHero: View {
                     CountdownDial(remaining:done ? 0 : shown, secondsScale:span <= 60)
                         .frame(width:90,height:90)
                 }.foregroundStyle(.white)
-                if waiting {
+                if event && !done {
+                    Button("Cancel event") { store.reset(timer) }.foregroundStyle(.white).frame(minHeight:44)
+                } else if waiting {
                     Button("Cancel scheduled start") { store.reset(timer) }.foregroundStyle(.white).frame(minHeight:42)
                 } else if !event || done {
                     HStack(spacing:10) {
@@ -151,9 +121,9 @@ private struct TimerHero: View {
                         }
                         if !event && timer.started && !(done && timer.dismissOnFinish) {
                             Button { store.reset(timer) } label: {
-                                Image(systemName:"arrow.counterclockwise").foregroundStyle(.white)
-                                    .frame(width:48,height:48).background(.white.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
-                            }.accessibilityLabel("Reset").disabled(!timer.started)
+                                Text(timer.dismissOnFinish ? "Dismiss":"Reset").foregroundStyle(.white)
+                                    .frame(width:82,height:48).background(.white.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
+                            }.accessibilityLabel(timer.dismissOnFinish ? "Dismiss":"Reset").disabled(!timer.started)
                         }
                     }
                 }
@@ -216,12 +186,6 @@ private struct TimerRow: View {
     let selected:Bool
     let select:()->Void
     let edit:(Session)->Void
-    var symbol:String {
-        if timer.deadline != nil { return "calendar" }
-        if timer.count > 1 { return "waveform.path.ecg" }
-        if timer.folder == "Kitchen" || timer.name == "Tea steep" { return "cup.and.saucer" }
-        return "viewfinder.circle"
-    }
     func subtitle(_ now:Date) -> String {
         if timer.waiting(now), let start = timer.anchor { return "Starts in "+display(start.timeIntervalSince(now)) }
         if timer.done(now) { return "Finished" }
@@ -241,150 +205,43 @@ private struct TimerRow: View {
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let done = timer.done(tick.date)
             let event = timer.deadline != nil
-            let color = palette.indices.contains(timer.tint) ? palette[timer.tint] : brandFill
             HStack(spacing:3) {
                 Button(action:select) {
                     HStack(spacing:11) {
-                        Image(systemName:symbol).font(.headline)
-                            .foregroundStyle(timer.tint == 0 ? brandText:color)
-                            .frame(width:40,height:40).background(color.opacity(0.14),in:RoundedRectangle(cornerRadius:12))
                         VStack(alignment:.leading,spacing:4) {
-                            Text((timer.favorite == true ? "★ ":"")+timer.name).font(.body.bold()).lineLimit(1)
+                            Text(timer.name).foregroundStyle(ink).font(.body.bold()).lineLimit(1)
                             Text(subtitle(tick.date)).font(.caption).foregroundStyle(dim).lineLimit(1).monospacedDigit()
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }.contentShape(Rectangle())
                 }
-                if (!event || done) && !timer.waiting(tick.date) {
-                    Button {
+                if !timer.started {
+                    Button("Edit") { edit(timer) }.frame(minWidth:48,minHeight:44)
+                }
+                if (!event || done) && !timer.waiting(tick.date) && !selected {
+                    let title = done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
+                    Button(title) {
                         select()
                         if done { store.reset(timer,restart:!timer.dismissOnFinish) }
                         else { store.change(timer) { $0.toggle(Date()) } }
-                    } label: {
-                        Image(systemName:done ? (timer.dismissOnFinish ? "checkmark":"arrow.clockwise"):timer.active ? "pause.fill":"play.fill")
-                            .font(.subheadline).frame(width:39,height:39).background(ink.opacity(0.05),in:Circle()).frame(width:44,height:44)
-                    }.accessibilityLabel(done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start")
+                    }.frame(minWidth:60,minHeight:44)
                 }
-                Menu {
-                    if timer.quick == true && timer.favorite != true {
-                        Button("Keep in My timers") { store.change(timer) { $0.quick = nil } }
-                    }
-                    Button(timer.favorite == true ? "Unpin":"Pin to top",systemImage:"star") {
-                        store.change(timer) { $0.favorite = $0.favorite != true }
-                    }
-                    if !timer.started { Button("Edit") { edit(timer) } }
-                    if !event {
-                        Button("Duplicate") {
-                            var copy = timer
-                            copy.reset()
-                            copy.quick = nil
-                            copy.favorite = nil
-                            copy.id = UUID()
-                            copy.name += " copy"
-                            edit(copy)
-                        }
-                    }
-                    Button("Delete",role:.destructive) { store.reset(timer,delete:true) }
-                } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }.accessibilityLabel("Timer options")
             }.padding(.leading,12).padding(.trailing,4).padding(.vertical,12).background(selected ? milk:paper)
+            .font(.subheadline.weight(.semibold)).foregroundStyle(sea)
         }
     }
 }
 
-
-private struct QuickEntryField:View {
-    @State private var input = ""
-    @FocusState private var focused: Bool
-    var autofocus = false
-    let run: (QuickEntry)->Void
-    func start() {
-        guard let entry = QuickEntry(input) else { return }
-        input = ""; focused = false; run(entry)
-    }
-    var body: some View {
-        VStack(alignment:.leading,spacing:5) {
-            Text("Quick Timer").font(.subheadline.bold())
-            HStack {
-                TextField("12m or Tea 3m",text:$input).textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Timer name and duration").focused($focused).submitLabel(.go).onSubmit(start)
-                Button("Start",action:start).font(.subheadline.bold()).foregroundStyle(sea)
-                    .frame(minWidth:68,minHeight:44).background(dialAccent.opacity(0.1),in:Capsule())
-                    .disabled(QuickEntry(input) == nil)
-            }
-            if !input.isEmpty && QuickEntry(input) == nil {
-                Text("Try 12m, Tea 3m, or 1h 15m.").font(.caption).foregroundStyle(dim)
-            }
-        }.onAppear { if autofocus { focused = true } }
+extension Store {
+    @discardableResult func repeatTimer() -> UUID? {
+        guard var timer = data.lastTimer, timer.deadline == nil, !timer.stopwatch else { return nil }
+        timer.reset()
+        timer.id = UUID()
+        timer.quick = true
+        timer.favorite = nil
+        timer.toggle(Date())
+        save(timer)
+        return timer.id
     }
 }
 
-struct QuickPanel:View {
-    @Environment(\.dismiss) var dismiss
-    let run:(QuickEntry)->Void
-    var body:some View {
-        NavigationStack {
-            VStack {
-                QuickEntryField(autofocus:true) { entry in run(entry); dismiss() }
-                Spacer()
-            }.padding().navigationTitle("Quick timer").toolbar { Button("Cancel") { dismiss() } }
-        }
-    }
-}
 
-struct TimelinePanel:View {
-    @EnvironmentObject var store:Store
-    @State private var failed = false
-    var body:some View {
-        TimelineView(.periodic(from:.now,by:1)) { tick in
-            let active = store.data.sessions.filter { !$0.stopwatch && $0.active && !$0.done(tick.date) }
-                .sorted { $0.finishDate < $1.finishDate }
-            let scheduled = active.filter { $0.cohort != nil && $0.waiting(tick.date) }.sorted { ($0.anchor ?? .distantFuture) < ($1.anchor ?? .distantFuture) }
-            let justStarted = active.filter { t in
-                guard t.cohort != nil, let anchor = t.anchor else { return false }
-                return (0..<15).contains(tick.date.timeIntervalSince(anchor))
-            }
-            if !justStarted.isEmpty {
-                Text("Start "+justStarted.map(\.name).joined(separator:", ")+" now").font(.headline)
-                    .frame(maxWidth:.infinity,alignment:.leading)
-            }
-            if let next = scheduled.first, let start = next.anchor {
-                HStack {
-                    Text("Next: start "+next.name).font(.subheadline.bold())
-                    Spacer()
-                    Text(planTime(start,relativeTo:tick.date,use24:store.data.use24)).monospacedDigit()
-                }.panel()
-            }
-            if active.count > 1 {
-                DisclosureGroup("Timeline · \(active.count)") {
-                    ForEach(active) { t in
-                        HStack {
-                            Text(t.name)
-                            Spacer()
-                            VStack(alignment:.trailing,spacing:4) {
-                                if let start = t.anchor, t.cohort != nil {
-                                    Text("Start "+planTime(start,relativeTo:tick.date,use24:store.data.use24))
-                                }
-                                Text("Finish "+planTime(t.finishDate,relativeTo:tick.date,use24:store.data.use24))
-                            }
-                        }.font(.caption).monospacedDigit().padding(.vertical,4)
-                        if let token = t.cohort, active.last(where:{$0.cohort == token})?.id == t.id,
-                           active.filter({$0.cohort == token}).count > 1 {
-                            Menu("Shift finish · "+active.filter({$0.cohort == token}).map(\.name).joined(separator:", ")) {
-                                ForEach([-5,-1,1,5,10,15],id:\.self) { minutes in
-                                    Button((minutes > 0 ? "+":"")+String(minutes)+" min") {
-                                        guard store.data.shift(token,by:Double(minutes*60),now:Date()) else { failed = true; return }
-                                        store.persist(); store.refresh(); store.syncActivities()
-                                    }
-                                }
-                            }.foregroundStyle(sea).padding(.vertical,5)
-                        }
-                    }
-                }.panel().alert("Check the group",isPresented:$failed) {
-                    Button("OK") {}
-                } message:{ Text("Every timer must still be running or scheduled, with enough time left for that change.") }
-            }
-        }
-    }
-}
-extension Session {
-    var finishDate:Date { deadline ?? (anchor ?? Date()).addingTimeInterval(total-bank) }
-}

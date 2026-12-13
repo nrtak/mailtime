@@ -2,38 +2,20 @@ import SwiftUI
 
 struct Watches: View {
     @EnvironmentObject var store: Store
-    @Binding var selected: UUID?
     @Binding var sheet: Sheet?
     @State private var label = ""
     @State private var editing: UUID?
     var body:some View {
         VStack(spacing:18) {
-            let watches = store.data.sessions.filter(\.stopwatch)
-        if let s = watches.first(where:{$0.id == selected}) ?? watches.first {
+        if let s = store.data.sessions.first(where:{ $0.stopwatch }) {
             HStack {
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack {
-                    ForEach(watches) { w in
-                        Button { selected = w.id } label: {
-                            HStack {
-                                Circle().fill(w.active ? dialAccent : dim.opacity(0.55)).frame(width:7,height:7)
-                                Text(w.name)
-                                if w.active && w.id != s.id {
-                                    TimelineView(.periodic(from:.now,by:1)) { t in Text(display(floor(w.elapsed(t.date)))).monospacedDigit() }
-                                }
-                            }.font(.subheadline.weight(.semibold)).padding(.horizontal,18).frame(height:40)
-                                .background(w.id == s.id ? dialAccent.opacity(0.13) : milk,in:Capsule())
-                                .foregroundStyle(w.id == s.id ? sea:dim)
-                        }
+                Spacer()
+                if !s.splits.isEmpty {
+                    ShareLink(item:report(s.name,s.splits)) {
+                        Label("Share laps",systemImage:"square.and.arrow.up")
                     }
                 }
-            }
-            Expand(id:s.id)
-                Menu {
-                    Button("Rename",systemImage:"pencil") { sheet = .session(s) }
-                    if !s.splits.isEmpty { ShareLink(item:report(s.name,s.splits)) { Label("Share laps",systemImage:"square.and.arrow.up") } }
-                    if watches.count > 1 { Button("Delete",role:.destructive) { store.reset(s,delete:true) } }
-                } label: { Image(systemName:"slider.horizontal.3").frame(width:44,height:44) }.accessibilityLabel("Stopwatch options")
+                Expand(id:s.id)
             }
             let fastest = s.best
             TimelineView(.animation(minimumInterval:1.0/30,paused:!s.active)) { tick in
@@ -49,7 +31,7 @@ struct Watches: View {
                             .digits(52).frame(maxWidth:236)
                         if let best = fastest {
                             Text("Lap "+display(lap,fractions:true)).digits(17).foregroundStyle(lap > best ? ink:dim)
-                        } else { Text("MIN   SEC   CS").font(.caption2.bold()).tracking(1).foregroundStyle(dim) }
+                        }
                     }.padding(.horizontal,52)
                 }.frame(maxWidth:345).frame(maxWidth:.infinity)
             }
@@ -61,7 +43,18 @@ struct Watches: View {
                     store.change(s) { $0.toggle(Date()) }
                 }
             }
-            if store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true { GhostPanel(session:s) }
+            if s.splits.count > 1 || store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true {
+                DisclosureGroup("Advanced · Lap analysis") {
+                    if s.splits.count > 1 {
+                        let times = s.splits.map(\.duration)
+                        let average = times.reduce(0,+)/Double(times.count)
+                        LabeledContent("Average",value:display(average,fractions:true))
+                        LabeledContent("Fastest",value:display(times.min() ?? 0,fractions:true))
+                        LabeledContent("Slowest",value:display(times.max() ?? 0,fractions:true))
+                    }
+                    if store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true { GhostPanel(session:s) }
+                }.tint(sea).monospacedDigit()
+            }
             if s.started { SaveButton(session:s,sheet:$sheet).id(s.id) }
             HStack {
                 if !s.splits.isEmpty { Text("Laps").font(.title3.bold()) }

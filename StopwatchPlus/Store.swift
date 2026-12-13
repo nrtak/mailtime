@@ -94,9 +94,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     @Published var syncing = false
     var queuedSync = false
     @Published var expanded:DisplayTarget?
-    @Published var data = Ledger() {
-        didSet { Look.current = Look(data.theme,data.accent) }
-    }
+    @Published var data = Ledger()
     @Published var alarmBusy = false
     @Published var alarmMessage: String?
     @Published var alertMessage: String?
@@ -106,10 +104,16 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private var blocked = false
     init() {
         WatchLink.shared.start()
-        defer { Look.current = Look(data.theme,data.accent) }
         UNUserNotificationCenter.current().delegate = Alerts.shared
         if FileManager.default.fileExists(atPath:file.path) {
-            do { data = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:file)) }
+            do {
+                data = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:file))
+                let watches = data.sessions.filter { $0.stopwatch }
+                if watches.count != 1 || watches.first?.name != "Stopwatch" {
+                    data.consolidateWatches(at:Date())
+                    persist()
+                }
+            }
             catch { blocked = true; storageError = true }
         }
     }
@@ -190,7 +194,13 @@ final class WatchLink:NSObject,WCSessionDelegate {
         Task { @MainActor in
             let store = Store.shared
             let command = message["command"] as? String
-            if command == "quick", let n = message["minutes"] as? Int, [0,5,15].contains(n) {
+            if command == "repeat" {
+                if store.repeatTimer() == nil {
+                    replyHandler(["warning":"No completed timer yet."])
+                    return
+                }
+                await Alerts.shared.finishScheduling()
+            } else if command == "quick", let n = message["minutes"] as? Int, [0,1,3,5,10,15].contains(n) {
                 _ = try? await QuickRun(n).perform()
             } else if let id = message["id"] as? String, let action = command, ["resume","pause","lap","minute"].contains(action),
                       let uuid = UUID(uuidString:id) {

@@ -4,6 +4,30 @@ import SwiftUI
 import WidgetKit
 
 private let calicoTurquoise = Color(red:8/255,green:191/255,blue:188/255)
+private let calicoCharcoal = Color(red:48/255,green:46/255,blue:43/255)
+
+private struct CalicoControl: ButtonStyle {
+    @Environment(\.widgetRenderingMode) private var mode
+    var primary = false
+    var compact = false
+    var accessory = false
+
+    func makeBody(configuration:Configuration) -> some View {
+        let systemTint = accessory || mode != .fullColor
+        let shape = RoundedRectangle(cornerRadius:compact ? 12:16,style:.continuous)
+        let fill = primary ? Color(red:0,green:107/255,blue:105/255) : Color(white:0.28)
+        configuration.label
+            .font(compact ? .subheadline.bold():.headline)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(systemTint ? Color.primary:Color.white)
+            .frame(minHeight:compact ? 36:44)
+            .background(systemTint ? Color.primary.opacity(0.14):fill,in:shape)
+            .overlay(shape.strokeBorder(systemTint ? Color.primary.opacity(0.35) :
+                (primary ? calicoTurquoise:Color.white.opacity(0.28)),lineWidth:1))
+            .contentShape(shape)
+            .opacity(configuration.isPressed ? 0.85:1)
+    }
+}
 
 private struct LiveTime:View {
     let state:RunAttributes.ContentState
@@ -26,13 +50,14 @@ private struct LiveButtons: View {
             Button(intent:SessionControl(id,state.running ? "pause":"resume")) {
                 Label(state.running ? "Pause":"Resume",systemImage:state.running ? "pause.fill":"play.fill")
                     .frame(maxWidth:.infinity,minHeight:32)
-            }.tint(calicoTurquoise).foregroundStyle(.black)
+            }.buttonStyle(CalicoControl(primary:true))
             if !state.stopwatch || state.running {
                 Button(intent:SessionControl(id,state.stopwatch ? "lap":"minute")) {
-                    Text(state.stopwatch ? "Lap":"+1 min").frame(minWidth:64,minHeight:32)
-                }.tint(.white.opacity(0.18)).foregroundStyle(.white)
+                    Text(state.stopwatch ? "Lap":"+1 min").frame(minWidth:92)
+                }.buttonStyle(CalicoControl())
+                    .accessibilityLabel(state.stopwatch ? "Record lap":"Add one minute")
             }
-        }.buttonStyle(.borderedProminent).font(.subheadline.bold())
+        }
     }
 }
 
@@ -40,6 +65,7 @@ private struct LiveButtons: View {
     var body:some Widget {
         StopwatchLive()
         QuickWidget()
+        LockStart()
     }
 }
 struct StopwatchLive:Widget {
@@ -48,22 +74,23 @@ struct StopwatchLive:Widget {
             VStack(alignment:.leading,spacing:9) {
                 HStack {
                     Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
-                    Text(context.state.name).font(.headline).lineLimit(1)
-                    Spacer()
-                    Text(context.isStale ? "Finished":context.state.running ? context.state.detail:"Paused").font(.caption)
+                    Text(context.state.name).font(.headline).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength:4)
+                    Text(context.isStale ? "Finished":context.state.running ? context.state.detail:"Paused")
+                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
                 }
-                LiveTime(state:context.state,stale:context.isStale).font(.largeTitle)
+                LiveTime(state:context.state,stale:context.isStale).font(.largeTitle.weight(.medium))
                 if !context.isStale { LiveButtons(id:context.attributes.sessionID,state:context.state) }
             }.padding(16).foregroundStyle(.white)
-            .activityBackgroundTint(Color(red:48/255,green:46/255,blue:43/255))
+            .activityBackgroundTint(calicoCharcoal)
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Text(context.state.name).lineLimit(1).font(.headline).foregroundStyle(calicoTurquoise)
+                    Text(context.state.name).lineLimit(1).minimumScaleFactor(0.85).font(.headline).foregroundStyle(.white)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    LiveTime(state:context.state,stale:context.isStale).font(.title2).frame(width:114)
+                    LiveTime(state:context.state,stale:context.isStale).font(.title2.weight(.medium)).frame(width:114,alignment:.trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if context.isStale { Text("Finished") }
@@ -72,7 +99,7 @@ struct StopwatchLive:Widget {
             } compactLeading: {
                 Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
             } compactTrailing: {
-                LiveTime(state:context.state,stale:context.isStale).frame(width:64)
+                LiveTime(state:context.state,stale:context.isStale).font(.subheadline.bold()).frame(width:64,alignment:.trailing)
             } minimal: {
                 Image(systemName:context.isStale ? "checkmark.circle":context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
             }.keylineTint(calicoTurquoise)
@@ -92,16 +119,51 @@ private struct QuickProvider:TimelineProvider {
 struct QuickWidget:Widget {
     var body:some WidgetConfiguration {
         StaticConfiguration(kind:"StopwatchPlusQuickStart",provider:QuickProvider()) { _ in
-            VStack(spacing:8) {
-                Label("Quick start",systemImage:"bolt.fill").font(.caption.bold())
-                Button(intent:QuickRun(0)) { Label("Start",systemImage:"stopwatch").frame(maxWidth:.infinity) }
-                    .buttonStyle(.borderedProminent).tint(calicoTurquoise).foregroundStyle(.black)
-                HStack {
+            VStack(spacing:6) {
+                Label("Quick start",systemImage:"bolt.fill").font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                Button(intent:QuickRun(0)) {
+                    Label("Stopwatch",systemImage:"stopwatch").frame(maxWidth:.infinity)
+                }
+                    .buttonStyle(CalicoControl(primary:true,compact:true))
+                    .accessibilityLabel("Start stopwatch")
+                HStack(spacing:6) {
                     ForEach([5,15],id:\.self) { n in
-                        Button(intent:QuickRun(n)) { Text("\(n)m").bold() }
+                        Button(intent:QuickRun(n)) { Text("\(n)m").monospacedDigit().frame(maxWidth:.infinity) }
+                            .buttonStyle(CalicoControl(compact:true))
+                            .accessibilityLabel("Start \(n) minute timer")
                     }
-                }.buttonStyle(.bordered)
-            }.containerBackground(for:.widget) { Color(red:48/255,green:46/255,blue:43/255) }.foregroundStyle(.white)
+                }
+            }.containerBackground(for:.widget) { calicoCharcoal }
+                .foregroundStyle(.white)
         }.configurationDisplayName("Quick start").description("Start a stopwatch or timer.").supportedFamilies([.systemSmall])
     }
 }
+
+struct LockStart:Widget {
+    var body:some WidgetConfiguration {
+        StaticConfiguration(kind:"CalicoLockStart",provider:QuickProvider()) { _ in
+            LockButtons().containerBackground(.clear,for:.widget)
+        }.configurationDisplayName("Quick timer").description("Start a timer from the Lock Screen.")
+            .supportedFamilies([.accessoryCircular,.accessoryRectangular])
+    }
+}
+private struct LockButtons:View {
+    @Environment(\.widgetFamily) private var family
+    var body:some View {
+        if family == .accessoryCircular {
+            Button(intent:QuickRun(5)) {
+                ZStack { AccessoryWidgetBackground(); Text("5m").font(.headline) }
+            }.buttonStyle(.plain).accessibilityLabel("Start five minutes")
+        } else {
+            HStack(spacing:6) {
+                ForEach([1,5,15],id:\.self) { n in
+                    Button(intent:QuickRun(n)) { Text("\(n)m").monospacedDigit().frame(maxWidth:.infinity,minHeight:40) }
+                        .buttonStyle(CalicoControl(compact:true,accessory:true))
+                        .accessibilityLabel("Start \(n) minute timer")
+                }
+            }
+        }
+    }
+}
+
+

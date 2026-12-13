@@ -150,15 +150,24 @@ public struct Tally: Codable, Identifiable {
     public var goal = 0
     var favorite:Bool?
     public var previous: Int?
+    var highWater:Int?
+    var previousHigh:Int?
     public init(_ name:String) { self.name = name }
     public mutating func set(_ next:Int) {
         let updated = min(999999999,max(0,next))
         guard value != updated else { return }
         previous = value
+        previousHigh = max(value,highWater ?? 0)
+        highWater = max(updated,previousHigh ?? 0)
         value = updated
     }
     public mutating func undo() {
-        if let previous { value = previous; self.previous = nil }
+        if let previous {
+            value = previous
+            highWater = previousHigh ?? previous
+            previousHigh = nil
+            self.previous = nil
+        }
     }
 }
 
@@ -177,7 +186,7 @@ public struct Record: Identifiable, Codable {
 
 public struct Ledger: Codable {
     public var sessions: [Session] = [
-        Session("Main"), Session("Training"),
+        Session("Stopwatch"),
         Session("Example 1",[Phase("Focus",1500)]),
         Session("Example 2",[Phase("Steep",180)]),
         Session("Example 3",[Phase("Work",40),Phase("Rest",20)],8)
@@ -192,10 +201,29 @@ public struct Ledger: Codable {
     var face:String?
     var clockStyle:String?
     var clockColor:String?
+    var lastTimer:Session?
+    var lastFinish:Date?
+    var clockFinish:String?
+    var clockLighting:String?
+    var sweep:Bool?
+    var dialNumbers:String?
+    var dialMarkers:String?
+    var handStyle:String?
+    var photoClock:Bool?
+    var quickTone:Tone?
+    var faceColors:[String:String]?
+    var starredFaces:Set<String>?
+    var faceSchedule:[String:String]?
+    var automaticFaces:Bool?
+    var clockDetails:Set<String>?
+    var faceCalendar:[String:Set<String>]?
+    var extraCity:String?
+    var localSky:Bool?
     var accent:Int?
     var confirmOff:Bool?
     var showLive: Bool?
     var alarms: [Wake]?
+    var sleepPlan:SleepPlan?
     var saved: [Record]?
     mutating func keep(_ entry: Record) {
         var copy = entry
@@ -207,13 +235,32 @@ public struct Ledger: Codable {
     public var stayAwake = false
     public var haptics = true
     public init() {
-        sessions[2].folder = "Work"
-        sessions[3].folder = "Kitchen"
-        sessions[4].folder = "Training"
-        for i in 2...4 { sessions[i].tint = (i-2)%4 }
+        sessions[1].folder = "Work"
+        sessions[2].folder = "Kitchen"
+        sessions[3].folder = "Training"
+        for i in 1...3 { sessions[i].tint = (i-1)%4 }
         counters[1].goal = 8
     }
+    mutating func consolidateWatches(at now:Date) {
+        let watches = sessions.filter { $0.stopwatch }
+        var primary = watches.first(where:{ $0.active }) ?? watches.first(where:{ $0.started }) ?? watches.first ?? Session("Stopwatch")
+        primary.name = "Stopwatch"
+        for s in watches where s.id != primary.id && (s.started || !s.splits.isEmpty) {
+            keep(Record(name:s.name,date:now,duration:s.elapsed(now),action:"Stopwatch",splits:s.splits))
+        }
+        sessions.removeAll { $0.stopwatch }
+        sessions.insert(primary,at:0)
+    }
     public mutating func archive(_ s: Session, at date: Date) {
+        if !s.stopwatch, s.deadline == nil, !s.recorded, s.started, s.done(date) {
+            let end = date.addingTimeInterval(s.total-s.elapsed(date))
+            if end >= (lastFinish ?? .distantPast) {
+                var template = s
+                template.reset()
+                lastTimer = template
+                lastFinish = end
+            }
+        }
         guard remember, s.started, !s.waiting(date), !s.recorded else { return }
         let finished = s.done(date)
         let end = finished && s.active ? date.addingTimeInterval(s.total-s.elapsed(date)) : date

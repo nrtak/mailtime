@@ -4,6 +4,55 @@ import XCTest
 final class EngineTests:XCTestCase {
     let zero = Date(timeIntervalSinceReferenceDate:600000000)
     func at(_ t:Double)->Date { zero.addingTimeInterval(t) }
+    func testWakeUsesOriginalRecordings() {
+        var plan = SleepPlan()
+        for sound in WakeSound.allCases {
+            plan.sound = sound
+            if sound == .system { XCTAssertNil(plan.filename) }
+            else { XCTAssertEqual(plan.filename,sound.rawValue.replacingOccurrences(of:" ",with:"")+".wav") }
+        }
+    }
+    func testSleepIsSeparateAndOneShot() {
+        var ledger = Ledger()
+        var plan = SleepPlan()
+        XCTAssertEqual(plan.wake.hour,7)
+        XCTAssertFalse(plan.wake.enabled)
+        XCTAssertTrue(plan.wake.weekdays.isEmpty)
+        let normal = Wake()
+        ledger.alarms = [normal]
+        plan.wake.enabled = true
+        ledger.sleepPlan = plan
+        XCTAssertEqual(ledger.allAlarms.count,2)
+        XCTAssertEqual(ledger.alarms?.first?.id,normal.id)
+        XCTAssertNotEqual(plan.wake.id,normal.id)
+        XCTAssertNotNil(plan.wake.next(zero))
+        ledger.sleepPlan?.wake.enabled = false
+        XCTAssertNil(ledger.sleepPlan?.wake.next(zero))
+        XCTAssertEqual(ledger.alarms?.first?.enabled,true)
+    }
+    func testRepeatUsesMostRecentFinishWithoutHistory() {
+        var ledger = Ledger()
+        ledger.remember = false
+        var short = Session("Short",[Phase("Brew",60)])
+        var long = Session("Long",[Phase("Focus",60),Phase("Rest",30)],2)
+        short.toggle(zero)
+        long.toggle(zero)
+        ledger.sessions = [long,short]
+        XCTAssertTrue(ledger.reconcile(at(220)))
+        XCTAssertEqual(ledger.lastTimer?.name,"Long")
+        XCTAssertEqual(ledger.lastTimer?.total,180)
+        XCTAssertEqual(ledger.lastTimer?.started,false)
+        XCTAssertTrue(ledger.history.isEmpty)
+    }
+    func testCounterHighRestoresWithUndo() {
+        var tally = Tally("Study")
+        tally.set(5)
+        tally.set(10)
+        tally.undo()
+        XCTAssertEqual(tally.highWater,5)
+        tally.set(0)
+        XCTAssertEqual(tally.highWater,5)
+    }
     func testNoOpAtCounterLimitsPreservesUndo() {
         var tally = Tally("Reps")
         tally.set(8); tally.set(0); tally.set(-1); tally.undo()
@@ -151,6 +200,22 @@ final class EngineTests:XCTestCase {
         XCTAssertEqual(l.sessions[0].position(at(510)).left,90)
         XCTAssertTrue(l.sessions.allSatisfy { $0.done(at(600)) })
         XCTAssertEqual(l.sessions[0].cues(zero).last?.1,at(600))
+    }
+    func testConsolidatingStopwatches() {
+        var l = Ledger()
+        var first = Session("Main"), second = Session("Training")
+        first.toggle(zero)
+        first.lap(at(2))
+        first.toggle(at(4))
+        second.toggle(at(5))
+        l.sessions = [first,second,Session("Timer",[Phase("Tea",60)])]
+        l.consolidateWatches(at:at(10))
+        l.consolidateWatches(at:at(11))
+        XCTAssertEqual(l.sessions.count,2)
+        XCTAssertEqual(l.sessions.first?.id,second.id)
+        XCTAssertEqual(l.saved?.count,1)
+        XCTAssertEqual(l.saved?.first?.splits.count,1)
+        XCTAssertEqual(l.saved?.first?.duration,4)
     }
     func testRejectBusyTimer() {
         var l = Ledger()

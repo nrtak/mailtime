@@ -545,18 +545,6 @@ struct OpeningTabPicker: View {
 }
 
 
-private struct StarButton:View {
-    @EnvironmentObject var store:Store
-    let face:ClockLayout
-    var body:some View {
-        let liked = store.data.starredFaces?.contains(face.rawValue) == true
-        Button { store.favoriteFace(face) } label: {
-            Image(systemName:liked ? "star.fill":"star").foregroundStyle(sea)
-                .frame(width:44,height:44).contentShape(Rectangle())
-        }.accessibilityLabel((liked ? "Unfavorite ":"Favorite ")+face.title)
-    }
-}
-
 struct AdvancedClockSettings:View {
     @EnvironmentObject var store:Store
     @ObservedObject private var environment = ClockEnvironment.shared
@@ -754,16 +742,14 @@ struct Clocks: View {
                         let delta = gesture.translation
                         if abs(delta.width) > max(36,abs(delta.height)*1.35) { store.stepFace(delta.width < 0 ? 1:-1) }
                     })
+                    .contextMenu {
+                        Button("Full screen") { store.expanded = DisplayTarget(session:nil) }
+                        Button("Bedside mode") { store.expanded = DisplayTarget(session:nil,bedside:true) }
+                        Button(store.data.starredFaces?.contains(store.data.currentFace.rawValue) == true ? "Remove from favorites":"Add to favorites") {
+                            store.favoriteFace(store.data.currentFace)
+                        }
+                    }
                 ClockReadouts(date:now,real:tick.date).foregroundStyle(dim)
-                HStack(spacing:8) {
-                    Button { store.stepFace(-1) } label: { Image(systemName:"chevron.left").frame(width:44,height:44) }.accessibilityLabel("Previous face")
-                    StarButton(face:store.data.currentFace)
-                    Expand(id:nil)
-                    Button { store.expanded = DisplayTarget(session:nil,bedside:true) } label: {
-                        Image(systemName:"moon.fill").frame(width:44,height:44)
-                    }.accessibilityLabel("Bedside")
-                    Button { store.stepFace(1) } label: { Image(systemName:"chevron.right").frame(width:44,height:44) }.accessibilityLabel("Next face")
-                }.foregroundStyle(sea)
                 VStack(spacing:0) {
                     Button { comparing.toggle() } label: {
                         HStack {

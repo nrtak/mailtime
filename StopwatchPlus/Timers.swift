@@ -3,37 +3,17 @@ import SwiftUI
 struct Timers: View {
     @EnvironmentObject var store: Store
     @Binding var sheet: Sheet?
-    @Binding var folder: String
-    @Binding var focused: UUID?
+    let focused: UUID?
 
     var body: some View {
         let list = store.data.sessions.filter { !$0.stopwatch }
-            .sorted { $0.favorite == true && $1.favorite != true }
-        let current = list.first(where: { $0.id == focused }) ?? list.first(where: { $0.active }) ?? list.first
-        VStack(spacing:10) {
-            if let current {
-                TimerHero(timer:current)
+            .sorted { a,b in
+                if (a.id == focused) != (b.id == focused) { return a.id == focused }
+                return a.favorite == true && b.favorite != true
             }
-            HStack {
-                Text("My timers").font(.title2.bold())
-                Spacer()
-                Button {
-                    let timer = Session("",[Phase("Timer",300)])
-                    sheet = .session(timer)
-                } label: {
-                    Text("New timer").font(.subheadline.bold()).frame(minHeight:44)
-                }.foregroundStyle(sea)
-            }.padding(.top,6)
-            if let first = list.first {
-                VStack(spacing:0) {
-                    ForEach(list) { timer in
-                        if timer.id != first.id { Divider() }
-                        TimerRow(timer:timer,selected:timer.id == current?.id,
-                                 select:{ focused = timer.id }, edit:{ sheet = .session($0) })
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius:18))
-                .overlay(RoundedRectangle(cornerRadius:18).stroke(ruleColor))
+        VStack(spacing:12) {
+            ForEach(list) { timer in
+                TimerRow(timer:timer, edit:{ sheet = .session(timer) })
             }
         }
     }
@@ -65,168 +45,62 @@ private extension Session {
     var dismissOnFinish: Bool { deadline != nil || (quick == true && favorite != true) }
 }
 
-private struct TimerHero: View {
+private struct TimerRow: View {
     @EnvironmentObject var store:Store
     let timer: Session
-    var body:some View {
-        TimelineView(.periodic(from:.now,by:0.25)) { tick in
+    let edit: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from:.now,by:1)) { tick in
             let now = tick.date
             let pos = timer.position(now)
             let done = timer.done(now) || pos.index >= timer.count
-            let event = timer.deadline != nil
-            let routine = timer.count > 1
-            let overtime = done && timer.overtime
-            let shown = overtime ? floor(timer.elapsed(now)-timer.total) : (timer.started ? pos.left:timer.total)
             let waiting = timer.waiting(now)
-            let status = waiting ? "SCHEDULED":done ? "FINISHED":timer.active ? "RUNNING":timer.started ? "PAUSED":"READY"
-            VStack(alignment:.leading,spacing:18) {
-                HStack(spacing:7) {
-                    Circle().fill(actionFill).frame(width:8,height:8)
-                    Text(event ? "EVENT":routine ? "INTERVALS":"COUNTDOWN")
-                    Spacer()
-                    Expand(id:timer.id)
-                    Text(status).opacity(0.8)
-                }.font(.caption.bold()).tracking(0.9).foregroundStyle(.white.opacity(0.91))
+            let multi = timer.count > 1
+            let overtime = done && timer.overtime
+            let value = overtime ? floor(timer.elapsed(now)-timer.total) : (timer.started ? pos.left:timer.total)
+            VStack(alignment:.leading,spacing:6) {
                 HStack(spacing:8) {
-                    VStack(alignment:.leading,spacing:6) {
-                        Text(timer.name).font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                        Text((overtime ? "+":"")+display(shown)).digits(56).tracking(-2.4)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(timer.name).font(.headline).lineLimit(2)
+                        Text((overtime ? "+":"")+display(value)).digits(34)
+                            .foregroundStyle(timer.active ? sea:ink)
                         if waiting, let start = timer.anchor {
-                            Text("Starts in "+display(start.timeIntervalSince(now))).font(.caption).monospacedDigit()
+                            Text("Starts in "+display(start.timeIntervalSince(now))).font(.caption)
+                        } else if done {
+                            Text("Finished").font(.caption)
                         } else if let end = timer.deadline {
                             Text(end.formatted(date:.abbreviated,time:.shortened)).font(.caption)
-                        } else if routine && timer.started && !done {
-                            Text("\(timer.phase(pos.index).name) · \(pos.index/timer.strideCount+1) of \(timer.rounds) · \(display(timer.total-timer.elapsed(now))) left")
-                                .font(.caption).foregroundStyle(.white.opacity(0.84))
+                        } else if multi {
+                            Text(timer.started ? "\(timer.phase(pos.index).name) · Round \(pos.index/timer.strideCount+1) of \(timer.rounds)" : "\(timer.rounds) rounds · "+timer.steps.map { display(Double($0.seconds)) }.joined(separator:" / "))
+                                .font(.caption).foregroundStyle(dim)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading)
-                    let span = timer.started && !done ? timer.length(pos.index) : timer.total
-                    CountdownDial(remaining:done ? 0 : shown, secondsScale:span <= 60)
-                        .frame(width:90,height:90)
-                }.foregroundStyle(.white)
-                if event && !done {
-                    Button("Cancel event") { store.reset(timer) }.foregroundStyle(.white).frame(minHeight:44)
-                } else if waiting {
-                    Button("Cancel scheduled start") { store.reset(timer) }.foregroundStyle(.white).frame(minHeight:42)
-                } else if !event || done {
-                    HStack(spacing:10) {
+                    if waiting || (timer.deadline != nil && !done) {
+                        Button("Cancel") { store.reset(timer) }.frame(minHeight:44)
+                    } else {
+                        if !timer.started { Button("Edit",action:edit).frame(minWidth:44,minHeight:44) }
                         let title = done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
-                        Button {
+                        Button(title) {
                             if done { store.reset(timer,restart:!timer.dismissOnFinish) }
                             else { store.change(timer) { $0.toggle(Date()) } }
-                        } label: {
-                            Label(title,systemImage:done ? (timer.dismissOnFinish ? "checkmark":"arrow.clockwise"):timer.active ? "pause.fill":"play.fill")
-                                .font(.headline).foregroundStyle(Color.black).frame(maxWidth:.infinity,minHeight:48)
-                                .background(actionFill,in:RoundedRectangle(cornerRadius:15))
-                        }
-                        if !event && timer.started && !(done && timer.dismissOnFinish) {
-                            Button { store.reset(timer) } label: {
-                                Text(timer.dismissOnFinish ? "Dismiss":"Reset").foregroundStyle(.white)
-                                    .frame(width:82,height:48).background(.white.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
-                            }.accessibilityLabel(timer.dismissOnFinish ? "Dismiss":"Reset").disabled(!timer.started)
+                        }.padding(.horizontal,14).frame(minWidth:78,minHeight:44)
+                            .foregroundStyle(Color.black).background(actionFill,in:RoundedRectangle(cornerRadius:14))
+                    }
+                }
+                if timer.started && timer.deadline == nil && !waiting && !(done && timer.dismissOnFinish) {
+                    HStack {
+                        Button(timer.dismissOnFinish ? "Dismiss":"Reset") { store.reset(timer) }.frame(minHeight:44)
+                        Spacer()
+                        if multi && !done {
+                            Button("Skip phase") { store.change(timer) { $0.adjust(0,at:Date(),skip:true) } }.frame(minHeight:44)
                         }
                     }
                 }
-                if timer.started && !event && !done && !waiting {
-                    HStack {
-                        Button("−15s") { store.change(timer) { $0.adjust(-15,at:Date()) } }
-                        Spacer()
-                        Button("+1m") { store.change(timer) { $0.adjust(60,at:Date()) } }
-                        if routine {
-                            Spacer()
-                            Button(timer.budget == true ? "Done":"Skip") { store.change(timer) { $0.adjust(0,at:Date(),skip:true) } }
-                        }
-
-                    }.foregroundStyle(.white).font(.subheadline.bold()).frame(minHeight:34)
+            }.font(.subheadline.weight(.semibold)).buttonStyle(.plain).tint(sea)
+                .panel().contextMenu {
+                    Button("Full screen") { store.expanded = DisplayTarget(session:timer.id) }
                 }
-            }.padding(19).background(heroSurface,in:RoundedRectangle(cornerRadius:25))
-        }
-    }
-}
-
-private struct CountdownDial: View {
-    let remaining: Double
-    let secondsScale: Bool
-
-    var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(center.x, center.y) - 2
-            func point(_ units: Double, _ distance: CGFloat) -> CGPoint {
-                let angle = units * Double.pi / 30 - Double.pi / 2
-                return CGPoint(x: center.x + CGFloat(cos(angle)) * distance,
-                               y: center.y + CGFloat(sin(angle)) * distance)
-            }
-            for tick in 0..<60 {
-                let major = tick.isMultiple(of: 5)
-                var mark = Path()
-                mark.move(to: point(Double(tick), radius - (major ? 6 : 2)))
-                mark.addLine(to: point(Double(tick), radius))
-                context.stroke(mark, with: .color(.white.opacity(major ? 0.8 : 0.32)), lineWidth: major ? 1.5 : 1)
-            }
-            for unit in [0, 15, 30, 45] {
-                let label = Text(String(unit)).font(.system(size: 9, weight: .semibold)).foregroundColor(.white)
-                context.draw(label, at: point(Double(unit), radius - 12))
-            }
-            let unitLabel = Text(secondsScale ? "SEC" : "MIN").font(.system(size: 7, weight: .bold)).foregroundColor(.white.opacity(0.7))
-            context.draw(unitLabel, at: CGPoint(x: center.x, y: center.y + radius * 0.4))
-            let units = ceil(max(0, remaining)) / (secondsScale ? 1 : 60)
-            var hand = Path()
-            hand.move(to: point(units, -4))
-            hand.addLine(to: point(units, radius - 7))
-            context.stroke(hand, with: .color(actionFill), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-            context.fill(Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)), with: .color(actionFill))
-        }.accessibilityHidden(true)
-    }
-}
-
-private struct TimerRow: View {
-    @EnvironmentObject var store:Store
-    let timer:Session
-    let selected:Bool
-    let select:()->Void
-    let edit:(Session)->Void
-    func subtitle(_ now:Date) -> String {
-        if timer.waiting(now), let start = timer.anchor { return "Starts in "+display(start.timeIntervalSince(now)) }
-        if timer.done(now) { return "Finished" }
-        if timer.started { return display(timer.total-timer.elapsed(now)) + (timer.active ? " · Running":" · Paused") }
-        if timer.count > 1 {
-            let parts = timer.steps.map { shortDuration($0.seconds) }.joined(separator:" / ")
-            return "\(timer.rounds) rounds · "+parts
-        }
-        return shortDuration(Int(timer.total))+" · Ready"
-    }
-    func shortDuration(_ n:Int) -> String {
-        if n%3600 == 0 { return "\(n/3600)h" }
-        if n%60 == 0 { return "\(n/60)m" }
-        return n < 60 ? "\(n)s":display(Double(n))
-    }
-    var body:some View {
-        TimelineView(.periodic(from:.now,by:1)) { tick in
-            let done = timer.done(tick.date)
-            let event = timer.deadline != nil
-            HStack(spacing:3) {
-                Button(action:select) {
-                    HStack(spacing:11) {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(timer.name).foregroundStyle(ink).font(.body.bold()).lineLimit(1)
-                            Text(subtitle(tick.date)).font(.caption).foregroundStyle(dim).lineLimit(1).monospacedDigit()
-                        }.frame(maxWidth:.infinity,alignment:.leading)
-                    }.contentShape(Rectangle())
-                }
-                if !timer.started {
-                    Button("Edit") { edit(timer) }.frame(minWidth:48,minHeight:44)
-                }
-                if (!event || done) && !timer.waiting(tick.date) && !selected {
-                    let title = done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
-                    Button(title) {
-                        select()
-                        if done { store.reset(timer,restart:!timer.dismissOnFinish) }
-                        else { store.change(timer) { $0.toggle(Date()) } }
-                    }.frame(minWidth:60,minHeight:44)
-                }
-            }.padding(.leading,12).padding(.trailing,4).padding(.vertical,12).background(selected ? milk:paper)
-            .font(.subheadline.weight(.semibold)).foregroundStyle(sea)
         }
     }
 }

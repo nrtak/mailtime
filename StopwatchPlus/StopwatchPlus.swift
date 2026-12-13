@@ -194,7 +194,12 @@ struct Dashboard: View {
                         HStack {
                             Text(tab.rawValue).font(.system(size:40,weight:.bold)).tracking(-1.5).minimumScaleFactor(0.65).lineLimit(1)
                             Spacer()
-                            if tab != .watch && tab != .timers && tab != .alarms {
+                            if tab == .timers {
+                                Button("New timer") { sheet = .session(Session("",[Phase("Timer",300)])) }
+                                    .font(.subheadline.bold()).foregroundStyle(sea).frame(minHeight:44)
+                            } else if tab == .clock {
+                                Button("Add city") { sheet = .city }.font(.subheadline.bold()).foregroundStyle(sea).frame(minHeight:44)
+                            } else if tab == .count {
                                 Button {
                                     switch tab {
                                     case .alarms: sheet = .alarm(Wake())
@@ -219,7 +224,7 @@ struct Dashboard: View {
                         }
                         switch tab {
                         case .watch: Watches(sheet:$sheet)
-                        case .timers: Timers(sheet:$sheet,folder:$folder,focused:$focusTimer)
+                        case .timers: Timers(sheet:$sheet,focused:focusTimer)
                         case .alarms: Alarms(sheet:$sheet)
                         case .clock: Clocks()
                         case .count: Counters(sheet:$sheet)
@@ -330,16 +335,6 @@ struct DisplayTarget:Identifiable {
     let session:UUID?
     var bedside = false
 }
-struct Expand:View {
-    @EnvironmentObject var store:Store
-    let id:UUID?
-    var body:some View {
-        Button { store.expanded = DisplayTarget(session:id) } label: {
-            Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:44,height:44)
-        }.accessibilityLabel("Full screen")
-    }
-}
-
 struct BigFace:View {
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss

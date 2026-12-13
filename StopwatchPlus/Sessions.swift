@@ -8,14 +8,10 @@ struct Watches: View {
     var body:some View {
         VStack(spacing:18) {
         if let s = store.data.sessions.first(where:{ $0.stopwatch }) {
-            HStack {
-                Spacer()
-                if !s.splits.isEmpty {
-                    ShareLink(item:report(s.name,s.splits)) {
-                        Label("Share laps",systemImage:"square.and.arrow.up")
-                    }
+            if !s.splits.isEmpty {
+                ShareLink(item:report(s.name,s.splits)) {
+                    Text("Share laps").frame(minHeight:44)
                 }
-                Expand(id:s.id)
             }
             let fastest = s.best
             TimelineView(.animation(minimumInterval:1.0/30,paused:!s.active)) { tick in
@@ -34,6 +30,9 @@ struct Watches: View {
                         }
                     }.padding(.horizontal,52)
                 }.frame(maxWidth:345).frame(maxWidth:.infinity)
+                    .contextMenu {
+                        Button("Full screen") { store.expanded = DisplayTarget(session:s.id) }
+                    }
             }
             HStack(spacing:14) {
                 if s.active {

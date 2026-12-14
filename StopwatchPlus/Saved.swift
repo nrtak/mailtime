@@ -91,7 +91,7 @@ struct SaveEditor:View {
                 }
                 Section("Tags") { TextField("Work, training, project",text:Binding(get:{draft.tags ?? ""},set:{draft.tags = $0})) }
                 Section("Notes") { TextField("Optional notes",text:$notes,axis:.vertical).lineLimit(2...7) }
-                Text("This copy stays in Saved sessions until you delete it. Saving leaves your timer or stopwatch unchanged.")
+                Text("Find this copy in Recent history. Saving keeps the session running or paused as it is.")
                     .font(.footnote).foregroundStyle(dim)
                 if failed { Text("Couldn’t write the record. Check available storage.").foregroundStyle(.red) }
             }
@@ -100,7 +100,8 @@ struct SaveEditor:View {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
                     Button("Save") {
-                        draft.notes = notes
+                        draft.name = draft.name.trimmingCharacters(in:.whitespacesAndNewlines)
+                        draft.notes = notes.trimmingCharacters(in:.whitespacesAndNewlines)
                         let original = store.data.saved
                         store.data.keep(draft)
                         store.persist()
@@ -350,9 +351,25 @@ private struct RecordSync {
         }
         records.removeAll { deleted.contains($0.id) }
         let local = Set(records.map(\.id))
-        for record in records {
-            let url = dir.appendingPathComponent(record.id.uuidString+".session")
-            if !fm.fileExists(atPath:url.path) { try JSONEncoder().encode(record).write(to:url,options:.atomic) }
+        for i in records.indices {
+            var row = records[i]
+            let url = dir.appendingPathComponent(row.id.uuidString+".session")
+            var problem:NSError?
+            var failure:Error?
+            NSFileCoordinator().coordinate(writingItemAt:url,options:[],error:&problem) { path in
+                do {
+                    if fm.fileExists(atPath:path.path) {
+                        let remote = try JSONDecoder().decode(Record.self,from:Data(contentsOf:path))
+                        guard remote.id == row.id else { throw CocoaError(.fileReadCorruptFile) }
+                        row.mergeName(from:remote)
+                        guard row.renamedAt != remote.renamedAt else { return }
+                    }
+                    try JSONEncoder().encode(row).write(to:path,options:.atomic)
+                } catch { failure = error }
+            }
+            if let problem { throw problem }
+            if let failure { throw failure }
+            records[i] = row
         }
         for url in paths where url.pathExtension == "session" {
             guard let id = UUID(uuidString:url.deletingPathExtension().lastPathComponent),
@@ -386,10 +403,15 @@ extension Store {
                     return work
                 }.value
                 guard data.syncFolder == key else { return }
-                var seen = result.deleted.union(data.removedRecords ?? [])
-                data.removedRecords = seen
+                let removed = result.deleted.union(data.removedRecords ?? [])
+                data.removedRecords = removed
                 data.syncFolder = result.bookmark
-                data.saved = ((data.saved ?? [])+result.records).filter { seen.insert($0.id).inserted }.sorted { $0.date > $1.date }
+                var merged = [UUID:Record]()
+                for row in (data.saved ?? []) + result.records where !removed.contains(row.id) {
+                    if merged[row.id] == nil { merged[row.id] = row }
+                    else { merged[row.id]?.mergeName(from:row) }
+                }
+                data.saved = merged.values.sorted { $0.date > $1.date }
                 persist()
                 syncStatus = storageError ? "Could not save locally.":"Synced "+Date().formatted()
             } catch { syncStatus = "Sync incomplete. Check folder access and try again." }
@@ -401,6 +423,8 @@ struct RecentSessions:View {
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     let tab:Page
+    let reveal:() -> Void
+    @State private var expanded = false
     @State private var editing:UUID?
     @State private var name = ""
     @State private var showAll = false
@@ -422,6 +446,11 @@ struct RecentSessions:View {
             store.data.history[i].name = trimmed
         } else if let i = store.data.saved?.firstIndex(where:{$0.id == id}) {
             store.data.saved?[i].name = trimmed
+            store.data.saved?[i].renamedAt = Date()
+            store.persist()
+            store.syncSaved()
+            editing = nil
+            return
         }
         store.persist()
         editing = nil
@@ -443,6 +472,7 @@ struct RecentSessions:View {
         store.deleteRecords(history:pending,saved:pending)
         if let id = editing, pending.contains(id) { editing = nil }
         if rows.count <= 3 { showAll = false }
+        if rows.isEmpty { expanded = false }
         pending.removeAll()
     }
     private func entry(_ row:Record) -> some View {
@@ -476,34 +506,48 @@ struct RecentSessions:View {
     var body:some View {
         let recent = rows
         if !recent.isEmpty {
-            VStack(alignment:.leading,spacing:6) {
-                HStack {
-                    Text("Recent history").font(.headline)
-                    Spacer()
-                    if !recent.isEmpty {
+            VStack(alignment:.leading,spacing:4) {
+                HStack(spacing:8) {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing:8) {
+                            Text("Recent history").font(.headline)
+                            Text(String(recent.count)).font(.subheadline.monospacedDigit()).foregroundStyle(dim)
+                            Spacer(minLength:0)
+                            Image(systemName:expanded ? "chevron.up":"chevron.down")
+                                .font(.subheadline.bold()).foregroundStyle(colors.text)
+                        }.frame(minHeight:44).contentShape(Rectangle())
+                    }.accessibilityValue(expanded ? "Expanded":"Collapsed")
+                    if expanded {
                         Button("Clear",role:.destructive) {
                             requestDeletion(Set(recent.map(\.id)),all:true)
                         }.frame(minWidth:44,minHeight:44).accessibilityLabel("Clear "+tab.rawValue+" history")
                     }
                 }
-                ForEach(Array(recent.prefix(showAll ? recent.count:3))) { row in
-                    Divider()
-                    entry(row)
-                    if editing == row.id {
-                        HStack {
-                            TextField("Session name",text:$name).textFieldStyle(.roundedBorder)
-                                .onSubmit { rename(row.id) }
-                            Button("Cancel") { editing = nil }.frame(minHeight:44)
-                            Button("Save") { rename(row.id) }.disabled(trimmed.isEmpty).frame(minHeight:44)
-                        }.tint(colors.text)
+                if expanded {
+                    ForEach(Array(recent.prefix(showAll ? recent.count:3))) { row in
+                        Divider()
+                        entry(row)
+                        if editing == row.id {
+                            HStack {
+                                TextField("Session name",text:$name).textFieldStyle(.roundedBorder)
+                                    .onSubmit { rename(row.id) }
+                                Button("Cancel") { editing = nil }.frame(minHeight:44)
+                                Button("Save") { rename(row.id) }.disabled(trimmed.isEmpty).frame(minHeight:44)
+                            }.tint(colors.text)
+                        }
+                    }
+                    if recent.count > 3 {
+                        Button(showAll ? "Show less":"See all") {
+                            showAll.toggle()
+                            if !showAll { editing = nil; reveal() }
+                        }.foregroundStyle(colors.text).frame(minHeight:44)
                     }
                 }
-                if recent.count > 3 {
-                    Button(showAll ? "Show less":"See all") { showAll.toggle() }.foregroundStyle(colors.text).frame(minHeight:44)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+                .overlay(alignment:.top) { Divider() }
+                .onChange(of:expanded) { _,open in
+                    if open { reveal() } else { showAll = false; editing = nil }
                 }
-            }.padding(.top,18).frame(maxWidth:.infinity,alignment:.leading)
-                .overlay(alignment:.top) { Rectangle().fill(ruleColor).frame(height:2) }
-                .padding(.top,20)
                 .alert(prompt,isPresented:$confirming) {
                     Button(clearing ? "Clear history":"Delete",role:.destructive) { deletePending() }
                     Button("Cancel",role:.cancel) { pending.removeAll() }

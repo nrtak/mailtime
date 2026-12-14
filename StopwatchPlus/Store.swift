@@ -193,14 +193,12 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     func reset(_ session: Session, delete:Bool = false, restart:Bool = false) {
         guard let i = data.sessions.firstIndex(where:{$0.id == session.id}) else { return }
         let s = data.sessions[i]
-        let before = data.history.first?.id
-        data.archive(s,at:Date())
-        let record = data.history.first?.id
+        let record = data.archive(s,at:Date())
         let page:Page = s.stopwatch ? .watch:.timers
         if delete {
-            rememberDeletion("Timer deleted",.timer(s,i,before == record ? nil:record))
+            rememberDeletion("Timer deleted",.timer(s,i,record))
             if undoState[page]?.0.id == s.id { undoState[page] = nil }
-        } else { undoState[page] = (s,before == record ? nil:record) }
+        } else { undoState[page] = (s,record) }
         if delete || s.deadline != nil || (s.quick == true && s.favorite != true && !restart) { data.sessions.remove(at:i) }
         else {
             data.sessions[i].reset()
@@ -233,12 +231,10 @@ final class WatchLink:NSObject,WCSessionDelegate {
         Task { @MainActor in
             let store = Store.shared
             let command = message["command"] as? String
+            var warning:String?
             if command == "repeat" {
-                if store.repeatTimer() == nil {
-                    replyHandler(["warning":"No completed timer yet."])
-                    return
-                }
-                await Alerts.shared.finishScheduling()
+                if store.repeatTimer() == nil { warning = "No completed timer yet." }
+                else { await Alerts.shared.finishScheduling() }
             } else if command == "quick", let n = message["minutes"] as? Int, [0,1,3,5,10,15].contains(n) {
                 _ = try? await QuickRun(n).perform()
             } else if let id = message["id"] as? String, let action = command, ["resume","pause","lap","minute"].contains(action),
@@ -251,7 +247,7 @@ final class WatchLink:NSObject,WCSessionDelegate {
                 ["id":s.id.uuidString,"name":String(s.name.prefix(40)),"running":s.active,"watch":s.stopwatch,
                  "seconds":s.stopwatch ? s.elapsed(now):s.total-s.elapsed(now),"stamp":now]
             }
-            replyHandler(["rows":rows,"warning":store.alertMessage ?? ""])
+            replyHandler(["rows":rows,"warning":warning ?? store.alertMessage ?? ""])
         }
     }
 }

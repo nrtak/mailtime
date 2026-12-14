@@ -1,31 +1,34 @@
 import SwiftUI
 
 struct Watches: View {
+    @Environment(\.dashboardHeight) private var availableHeight
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store: Store
     @Binding var sheet: Sheet?
     @State private var label = ""
     @State private var editing: UUID?
     var body:some View {
-        VStack(spacing:18) {
+        VStack(spacing:10) {
         if let s = store.data.sessions.first(where:{ $0.stopwatch }) {
             let fastest = s.best
+            let reserved:CGFloat = (availableHeight < 600 ? 196:260) + (s.started ? 60:0) + (s.splits.isEmpty ? 0:125)
+            let diameter = min(345,max(210,availableHeight-reserved))
             TimelineView(.animation(minimumInterval:1.0/30,paused:!s.active)) { tick in
                 let elapsed = s.elapsed(tick.date)
                 let lap = s.lapTime(tick.date)
                 ZStack {
                     Dial(seconds:lap,best:fastest)
-                    VStack(spacing:9) {
+                    VStack(spacing:diameter < 260 ? 4:9) {
                         Text(s.active ? "LAP \(s.splits.count+1)" : s.started ? "PAUSED" : "READY")
                             .font(.caption.bold()).tracking(2).foregroundStyle(colors.text)
                         let value = display(elapsed,fractions:true)
                         Text("\(String(value.dropLast(3)))\(Text(String(value.suffix(3))).foregroundColor(colors.text))")
-                            .digits(52).frame(maxWidth:236)
+                            .digits(52,minimum:0.28).frame(maxWidth:236)
                         if let best = fastest {
                             Text("Lap "+display(lap,fractions:true)).digits(17).foregroundStyle(lap > best ? ink:dim)
                         }
-                    }.padding(.horizontal,52)
-                }.frame(maxWidth:345).frame(maxWidth:.infinity)
+                    }.padding(.horizontal,max(42,diameter*0.17))
+                }.frame(maxWidth:diameter).frame(maxWidth:.infinity)
                     .contextMenu {
                         Button("Full screen") { store.expanded = DisplayTarget(session:s.id) }
                     }
@@ -39,7 +42,7 @@ struct Watches: View {
                 }
             }
             if s.started { SaveButton(session:s,sheet:$sheet).id(s.id) }
-            if s.splits.count > 1 || store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true {
+            if s.splits.count > 1 || (s.started && store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true) {
                 DisclosureGroup("Lap summary") {
                     if s.splits.count > 1 {
                         let times = s.splits.map(\.duration)
@@ -76,7 +79,7 @@ struct Watches: View {
                                 Text(display(split.duration,fractions:true)).digits(18)
                                     .foregroundStyle(split.duration == best ? colors.text:split.duration == slow ? dim:ink)
                                 Text(display(split.stamp,fractions:true)).digits(17).foregroundStyle(dim).frame(width:108,alignment:.trailing)
-                            }.frame(minHeight:40).contentShape(Rectangle())
+                            }.frame(minHeight:44).contentShape(Rectangle())
                         }
                         Divider()
                     }

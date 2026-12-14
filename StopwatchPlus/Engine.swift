@@ -192,6 +192,15 @@ public struct Record: Identifiable, Codable {
     public var action: String
     public var splits: [Split]
     var countValue:Int?
+    var renamedAt:Date?
+
+    // Only the name is editable. Preserve the original snapshot and its identity.
+    mutating func mergeName(from other:Record) {
+        guard id == other.id, let stamp = other.renamedAt,
+              stamp > (renamedAt ?? .distantPast) else { return }
+        name = other.name
+        renamedAt = stamp
+    }
     var tags:String?
     public var notes: String?
     public var plan: Double?
@@ -266,6 +275,11 @@ public struct Ledger: Codable {
         sessions.removeAll { $0.stopwatch }
         sessions.insert(primary,at:0)
     }
+    private mutating func addHistory(_ entry:Record) {
+        history.insert(entry,at:0)
+        history.sort { $0.date > $1.date }
+        if history.count > 300 { history.removeLast(history.count-300) }
+    }
     mutating func resetCount(_ id:UUID, at date:Date = Date()) {
         guard let i = counters.firstIndex(where:{ $0.id == id }), counters[i].value != 0 else { return }
         let tally = counters[i]
@@ -273,8 +287,7 @@ public struct Ledger: Codable {
         guard remember else { return }
         var row = Record(name:tally.name,date:date,duration:0,action:"Counter",splits:[])
         row.countValue = tally.value
-        history.insert(row,at:0)
-        history = Array(history.prefix(300))
+        addHistory(row)
         counters[i].resetRecordID = row.id
     }
     mutating func undoCount(_ id:UUID) {
@@ -285,7 +298,7 @@ public struct Ledger: Codable {
         }
         counters[i].undo()
     }
-    public mutating func archive(_ s: Session, at date: Date) {
+    @discardableResult public mutating func archive(_ s: Session, at date: Date) -> UUID? {
         if !s.stopwatch, s.deadline == nil, !s.recorded, s.started, s.done(date) {
             let end = date.addingTimeInterval(s.total-s.elapsed(date))
             if end >= (lastFinish ?? .distantPast) {
@@ -295,12 +308,13 @@ public struct Ledger: Codable {
                 lastFinish = end
             }
         }
-        guard remember, s.started, !s.waiting(date), !s.recorded else { return }
+        guard remember, s.started, !s.waiting(date), !s.recorded else { return nil }
         let finished = s.done(date)
         let end = finished && s.active ? date.addingTimeInterval(s.total-s.elapsed(date)) : date
-        history.insert(Record(name:s.name,date:end,duration:finished ? s.total : s.elapsed(date),
-                              action:s.stopwatch ? "Stopwatch" : (finished ? "Completed":"Cancelled"),splits:s.splits),at:0)
-        history = Array(history.prefix(300))
+        let entry = Record(name:s.name,date:end,duration:finished ? s.total : s.elapsed(date),
+                           action:s.stopwatch ? "Stopwatch" : (finished ? "Completed":"Cancelled"),splits:s.splits)
+        addHistory(entry)
+        return entry.id
     }
     @discardableResult public mutating func reconcile(_ now: Date) -> Bool {
         let ids = sessions.indices.filter { !sessions[$0].recorded && sessions[$0].started && sessions[$0].done(now) }

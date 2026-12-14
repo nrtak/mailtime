@@ -388,3 +388,77 @@ extension EngineTests {
         XCTAssertNil(wake.next(monday,calendar:utc))
     }
 }
+
+extension EngineTests {
+    func testHistoryRetentionUsesActualFinishDates() {
+        var ledger = Ledger()
+        ledger.history = (0..<300).map { i in
+            Record(name:"Run",date:at(Double(400-i)),duration:1,action:"Stopwatch",splits:[])
+        }
+        var older = Session("Old",[Phase("Timer",20)])
+        older.toggle(zero)
+        var newer = Session("New",[Phase("Timer",420)])
+        newer.toggle(zero)
+        ledger.sessions = [newer,older]
+        XCTAssertTrue(ledger.reconcile(at(500)))
+        XCTAssertEqual(ledger.history.first?.name,"New")
+        XCTAssertEqual(ledger.history.last?.date,at(102))
+        XCTAssertEqual(ledger.history.count,300)
+        XCTAssertFalse(ledger.reconcile(at(501)))
+    }
+
+    func testResetTracksItsOwnRecord() {
+        var ledger = Ledger()
+        var watch = Session("Stopwatch")
+        watch.toggle(zero)
+        let recent = ledger.archive(watch,at:at(90))
+        let older = ledger.archive(watch,at:at(20))
+        XCTAssertEqual(ledger.history.first?.id,recent)
+        XCTAssertEqual(ledger.history.last?.id,older)
+        XCTAssertNotEqual(recent,older)
+        ledger.remember = false
+        XCTAssertNil(ledger.archive(watch,at:at(120)))
+    }
+
+    func testSavedNameMergeKeepsLatestEditAndNotes() throws {
+        var local = Record(name:"Run",date:zero,duration:42,action:"Stopwatch",splits:[])
+        local.notes = "First lap"
+        var remote = try JSONDecoder().decode(Record.self,from:JSONEncoder().encode(local))
+        XCTAssertNil(remote.renamedAt)
+        remote.name = "Morning"
+        remote.notes = nil
+        remote.renamedAt = at(20)
+        local.mergeName(from:remote)
+        XCTAssertEqual(local.name,"Morning")
+        XCTAssertEqual(local.notes,"First lap")
+        remote.name = "Old"
+        remote.renamedAt = at(5)
+        local.mergeName(from:remote)
+        XCTAssertEqual(local.name,"Morning")
+        remote.id = UUID()
+        remote.renamedAt = at(50)
+        local.mergeName(from:remote)
+        XCTAssertEqual(local.name,"Morning")
+    }
+
+    func testCounterResetUndoDoesNotRemoveUnrelatedHistory() {
+        var ledger = Ledger()
+        let id = ledger.counters[0].id
+        ledger.counters[0].set(999999999)
+        ledger.resetCount(id,at:zero)
+        var watch = Session("Stopwatch")
+        watch.toggle(zero)
+        ledger.archive(watch,at:at(2))
+        ledger.undoCount(id)
+        XCTAssertEqual(ledger.counters[0].value,999999999)
+        XCTAssertEqual(ledger.history.map { $0.action },["Stopwatch"])
+    }
+
+    func testClockTextAtNoonAndMidnight() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT:0))
+        let midnight = Date(timeIntervalSince1970:0)
+        XCTAssertEqual(clockText(midnight,zone,false),"12:00 AM")
+        XCTAssertEqual(clockText(midnight.addingTimeInterval(43200),zone,false),"12:00 PM")
+        XCTAssertEqual(clockText(midnight,zone,true),"00:00")
+    }
+}

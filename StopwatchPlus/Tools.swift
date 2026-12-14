@@ -311,12 +311,12 @@ func clockText(_ date:Date, _ zone:TimeZone, _ use24:Bool, seconds:Bool = false)
         + (seconds ? String(format:":%02d",s):"") + (use24 ? "":h >= 12 ? " PM":" AM")
 }
 
-func cityDay(_ date:Date, _ zone:TimeZone) -> String {
+func cityDay(_ date:Date, _ zone:TimeZone, relativeTo reference:Date? = nil) -> String {
     let formatter = DateFormatter()
     formatter.timeZone = zone
     var cityCalendar = Calendar.current
     cityCalendar.timeZone = zone
-    let local = Calendar.current.dateComponents([.year,.month,.day],from:date)
+    let local = Calendar.current.dateComponents([.year,.month,.day],from:reference ?? date)
     let remote = cityCalendar.dateComponents([.year,.month,.day],from:date)
     if let a = Calendar.current.date(from:local), let b = Calendar.current.date(from:remote) {
         let difference = Calendar.current.dateComponents([.day],from:a,to:b).day
@@ -427,13 +427,16 @@ private struct DesignerFace: View {
     let calendarText:String
     let smooth:Bool
 
+    private var drawingHeight:CGFloat {
+        layout.analog ? 300 : (calendarText.isEmpty ? 130:164)
+    }
     var body: some View {
         Canvas { context, size in
-            let scale = min(size.width,size.height)/300
-            context.translateBy(x:(size.width-300*scale)/2,y:(size.height-300*scale)/2)
+            let scale = min(size.width/300,size.height/drawingHeight)
+            context.translateBy(x:(size.width-300*scale)/2,y:(size.height-drawingHeight*scale)/2)
             context.scaleBy(x:scale,y:scale)
             paint(context)
-        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
+        }.aspectRatio(300/drawingHeight,contentMode:.fit).accessibilityHidden(true)
     }
 
     private var night:Bool { scheme == .dark }
@@ -487,7 +490,7 @@ private struct DesignerFace: View {
             drawDial(dial,hour:hour,minute:minute,seconds:CGFloat(s)+CGFloat(fraction))
         }
         if !calendarText.isEmpty {
-            caption(ctx,calendarText,150,layout == .minimal ? 218:283,18,detail,244,.semibold)
+            caption(ctx,calendarText,150,layout == .minimal ? 146:283,18,detail,244,.semibold)
         }
     }
 
@@ -545,13 +548,8 @@ private struct DesignerFace: View {
     }
 
     private func drawDigital(_ ctx:GraphicsContext,h:Int,m:Int,s:Int) {
-        let top:CGFloat = calendarText.isEmpty ? 72:53
-        let height = 300-2*top
-        ctx.fill(box(1,top,298,height,34),with:rim)
-        ctx.fill(box(2.6,top+1.6,294.8,height-3.2,32.4),with:bezel)
-        ctx.fill(box(4,top+3,292,height-6,31),with:surface)
         let hour = use24 ? h : (h+11)%12+1
-        let y:CGFloat = calendarText.isEmpty ? 138:132
+        let y:CGFloat = 47
         var time = ctx
         time.translateBy(x:use24 ? 150:129,y:y)
         if use24 { time.scaleBy(x:1.16,y:1.16) }
@@ -565,7 +563,7 @@ private struct DesignerFace: View {
         time.fill(disk(0,-13,5.5),with:.color(accent))
         time.fill(disk(0,13,5.5),with:.color(accent))
         if !use24 { caption(ctx,h<12 ? "AM":"PM",258,y+22,22,detail,36) }
-        let base:CGFloat = calendarText.isEmpty ? 199:188
+        let base:CGFloat = 111
         let empty = Look.rgb(night ? 0x606B6A:0xBAC2BF)
         for i in 0..<60 {
             let length:CGFloat = i == s ? 16 : (i%5 == 0 ? 11:6)
@@ -798,6 +796,7 @@ struct ClockStage:View {
 
 
 struct Clocks: View {
+    @Environment(\.dashboardHeight) private var availableHeight
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @State var offset = 0.0
@@ -805,8 +804,15 @@ struct Clocks: View {
     var body:some View {
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let now = tick.date.addingTimeInterval(offset*3600)
-            VStack(spacing:13) {
-                ClockFaceView(date:tick.date).contentShape(Rectangle())
+            let cityCount = min(store.data.cities.count,3)
+            let budget:CGFloat = availableHeight < 600 ? 186:252
+            // Reserve the same space when switching faces so the city rows stay in place.
+            let faceHeight = cityCount == 0 ? 326 : max(154,min(326,availableHeight-budget-CGFloat(cityCount)*56))
+            VStack(spacing:14) {
+                ClockFaceView(date:tick.date)
+                    .frame(maxWidth:326)
+                    .frame(height:faceHeight,alignment:.center)
+                    .contentShape(Rectangle())
                     .simultaneousGesture(DragGesture(minimumDistance:24).onEnded { gesture in
                         let delta = gesture.translation
                         if abs(delta.width) > max(36,abs(delta.height)*1.35) { store.stepFace(delta.width < 0 ? 1:-1) }
@@ -821,12 +827,12 @@ struct Clocks: View {
                             Text("Compare time zones").font(.headline)
                             HStack(spacing:10) {
                                 VStack(alignment:.leading,spacing:2) {
-                                    Text(offset == 0 ? "Your time":"Compare at").font(.caption).foregroundStyle(dim)
+                                    let sameDay = Calendar.current.isDate(now,inSameDayAs:tick.date)
+                                    let heading = sameDay ? (offset == 0 ? "Your time":"Compare at") : (now < tick.date ? "Yesterday":"Tomorrow")
+                                    Text(heading).font(.caption).foregroundStyle(offset == 0 ? dim:colors.text)
+                                        .lineLimit(1).minimumScaleFactor(0.8)
                                     Text(clockText(now,.current,store.data.use24))
                                         .font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                                    if !Calendar.current.isDate(now,inSameDayAs:tick.date) {
-                                        Text(now < tick.date ? "Yesterday":"Tomorrow").font(.caption2).foregroundStyle(colors.text)
-                                    }
                                 }.frame(width:87,alignment:.leading)
                                 Slider(value:$offset,in:-12...12,step:0.5)
                                     .tint(colors.text).accessibilityLabel("Your comparison time")
@@ -834,23 +840,23 @@ struct Clocks: View {
                                 Button("Now") { offset = 0 }.disabled(offset == 0)
                                     .font(.subheadline.bold()).foregroundStyle(offset == 0 ? dim:colors.text)
                                     .frame(minWidth:44,minHeight:44)
-                            }.padding(.top,5).padding(.bottom,6)
+                            }.padding(.bottom,3)
                         }.frame(maxWidth:.infinity,alignment:.leading)
-                            .padding(.horizontal,17).padding(.top,16)
+                            .padding(.horizontal,16).padding(.top,10)
                             .background(colors.accent.opacity(0.10))
                         ForEach(store.data.cities,id:\.self) { id in
                             if let zone = TimeZone(identifier:id) {
                                 let components = Calendar.current.dateComponents(in:zone,from:now)
                                 Divider()
                                 HStack {
-                                    VStack(alignment:.leading,spacing:5) {
+                                    VStack(alignment:.leading,spacing:2) {
                                         Text(cityName(id)).font(.headline).fixedSize(horizontal:false,vertical:true)
-                                        Text(cityDay(now,zone)).font(.caption).foregroundStyle(dim)
+                                        Text(cityDay(now,zone,relativeTo:tick.date)).font(.caption).foregroundStyle(dim)
                                     }
                                     Spacer()
                                     Image(systemName:(6..<18).contains(components.hour ?? 0) ? "sun.max.fill":"moon.fill").foregroundStyle(colors.text)
                                     Text(clockText(now,zone,store.data.use24)).digits(22).layoutPriority(1)
-                                }.padding(.horizontal,17).padding(.vertical,12).contentShape(Rectangle()).contextMenu {
+                                }.padding(.horizontal,16).padding(.vertical,availableHeight < 520 ? 5:8).contentShape(Rectangle()).contextMenu {
                                     Button("Remove",role:.destructive) {
                                         guard let index = store.data.cities.firstIndex(of:id) else { return }
                                         store.rememberDeletion("City removed",.city(id,index))
@@ -865,7 +871,6 @@ struct Clocks: View {
                         .clipShape(RoundedRectangle(cornerRadius:24))
                         .background(milk,in:RoundedRectangle(cornerRadius:24))
                         .overlay(RoundedRectangle(cornerRadius:24).stroke(ruleColor))
-                        .padding(.top,10)
                 }
             }
         }
@@ -877,22 +882,29 @@ struct CityPicker:View {
     @Environment(\.dismiss) var dismiss
     @State var query = ""
     private var available:[String] {
-        TimeZone.knownTimeZoneIdentifiers.filter { id in
-            !store.data.cities.contains(id) && (query.isEmpty || cityName(id).localizedCaseInsensitiveContains(query) || id.localizedCaseInsensitiveContains(query))
-        }.sorted { cityName($0).localizedStandardCompare(cityName($1)) == .orderedAscending }
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let existing = Set(store.data.cities)
+        return TimeZone.knownTimeZoneIdentifiers.filter { !existing.contains($0) }
+            .map { (id:$0, name:cityName($0)) }
+            .filter { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) || $0.id.localizedCaseInsensitiveContains(term) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { $0.id }
     }
     var body: some View {
         NavigationStack {
-            List(available,id:\.self) { id in
+            let matches = available
+            List(matches,id:\.self) { id in
                 Button { store.data.cities.append(id); store.persist(); dismiss() } label: {
                     Text(cityName(id))
                 }
-            }.searchable(text:$query).navigationTitle("Add city")
+            }.searchable(text:$query,prompt:"City, state or country").navigationTitle("Add city")
+                .overlay { if matches.isEmpty { ContentUnavailableView.search(text:query) } }
                 .toolbar { Button("Cancel") { dismiss() } }
         }
     }
 }
 struct Counters:View {
+    @Environment(\.dashboardHeight) private var availableHeight
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store: Store
     @Binding var sheet:Sheet?
@@ -903,9 +915,13 @@ struct Counters:View {
         store.pulse(); store.persist()
     }
     var body:some View {
-        VStack(spacing:18) {
+        VStack(spacing:10) {
+            if store.data.counters.isEmpty {
+                Text("Tap Add to create a counter.").font(.subheadline).foregroundStyle(dim)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
             ForEach(store.data.counters) { counter in
-                VStack(spacing:12) {
+                VStack(spacing:6) {
                     HStack {
                         Button { sheet = .counter(counter) } label: {
                             Text(counter.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
@@ -931,7 +947,7 @@ struct Counters:View {
                             Image(systemName:"minus").frame(width:62,height:62).crystal()
                         }.disabled(counter.value == 0).opacity(counter.value == 0 ? 0.4:1).accessibilityLabel("Subtract \(counter.step)")
                         Button { change(counter.id) { $0.set($0.value+$0.step) } } label: {
-                            Text(String(counter.value)).digits(59).contentTransition(.numericText()).frame(maxWidth:.infinity).contentShape(Rectangle())
+                            Text(String(counter.value)).digits(59,minimum:0.25).contentTransition(.numericText()).frame(maxWidth:.infinity).contentShape(Rectangle())
                         }.disabled(counter.value >= 999999999).accessibilityHint("Add \(counter.step)")
                         Button { change(counter.id) { $0.set($0.value+$0.step) } } label: {
                             Image(systemName:"plus").font(.title2.bold()).frame(width:64,height:64).background(colors.button,in:Circle()).foregroundStyle(colors.label)
@@ -941,7 +957,7 @@ struct Counters:View {
                         ProgressView(value:min(1,Double(counter.value)/Double(counter.goal))).tint(colors.accent)
                         Text(counter.value >= counter.goal ? "Goal reached":"Goal  \(counter.goal)").font(.subheadline).foregroundStyle(colors.text)
                     } else if counter.step != 1 { Text("Step  \(counter.step)").font(.caption).foregroundStyle(dim) }
-                }.panel().movableCard(.count,counter.id.uuidString)
+                }.panel(vertical:availableHeight < 650 ? 8:12).movableCard(.count,counter.id.uuidString)
             }
         }.confirmationDialog("Delete this counter?",isPresented:Binding(get:{deletion != nil},set:{ if !$0 { deletion = nil } }),presenting:deletion) { t in
             Button("Delete "+t.name,role:.destructive) {

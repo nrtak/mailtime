@@ -209,14 +209,17 @@ struct Preferences: View {
                 }
                 Toggle("Confirm before disabling repeating alarms",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})).tint(colors.switchTint)
                 Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(colors.switchTint)
+                    .onChange(of:store.data.stayAwake) { _,_ in store.persist() }
                 Toggle("Haptics",isOn:$store.data.haptics).tint(colors.switchTint)
-                Toggle("Automatic history",isOn:$store.data.remember).tint(colors.switchTint)
+                    .onChange(of:store.data.haptics) { _,_ in store.persist() }
+                Toggle("Save recent history",isOn:$store.data.remember).tint(colors.switchTint)
+                    .onChange(of:store.data.remember) { _,_ in store.persist() }
                 Button("Open iOS Settings") {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 }
                 SyncSettings()
-                Text("Calico Clock · Up to 300 automatic history entries stay on this device.").font(.footnote)
+                Text("Recent history keeps up to 300 automatic entries on this device. Turning it off keeps existing entries and lets you save stopwatch sessions manually.").font(.footnote)
             }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }

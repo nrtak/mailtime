@@ -17,16 +17,25 @@ import SwiftUI
                             TimelineView(.periodic(from:.now,by:1)) { time in
                                 let delta = item.running ? max(0,time.date.timeIntervalSince(item.stamp)):0
                                 let n = max(0,Int(item.watch ? floor(item.seconds + delta):ceil(item.seconds - delta)))
-                                Text(String(format:"%02d:%02d",n/60,n%60)).monospacedDigit().font(.title3)
+                                let hours = n >= 3600 ? String(format:"%02d:",n/3600) : ""
+                                let readout = hours + String(format:"%02d:%02d",(n/60)%60,n%60)
+                                VStack(alignment:.leading) {
+                                    Text(readout).monospacedDigit().font(.title3).lineLimit(1).minimumScaleFactor(0.7)
+                                    if !item.watch && n == 0 {
+                                        Text("Finished").font(.caption)
+                                    } else {
+                                        HStack {
+                                            Button { link.send(item.running ? "pause":"resume",item.id) } label: {
+                                                Image(systemName:item.running ? "pause.fill":"play.fill")
+                                            }.accessibilityLabel(item.running ? "Pause":"Resume")
+                                            if !item.watch || item.running {
+                                                Button(item.watch ? "Lap":"+1m") { link.send(item.watch ? "lap":"minute",item.id) }
+                                                    .accessibilityLabel(item.watch ? "Record lap":"Add one minute")
+                                            }
+                                        }.buttonStyle(.bordered)
+                                    }
+                                }
                             }
-                            HStack {
-                                Button { link.send(item.running ? "pause":"resume",item.id) } label: {
-                                    Image(systemName:item.running ? "pause.fill":"play.fill")
-                                }
-                                if !item.watch || item.running {
-                                    Button(item.watch ? "Lap":"+1m") { link.send(item.watch ? "lap":"minute",item.id) }
-                                }
-                            }.buttonStyle(.bordered)
                         }
                     }
                     Button { link.send("quick",minutes:0) } label: { Label("Start stopwatch",systemImage:"play.fill").labelStyle(.titleAndIcon) }.tint(Color(red:8/255,green:191/255,blue:188/255))

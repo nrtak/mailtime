@@ -125,12 +125,12 @@ extension View {
             self.background(.ultraThinMaterial,in:Capsule()).overlay(Capsule().stroke(.white.opacity(0.13)))
         }
     }
-    func panel() -> some View {
-        padding(17).background(milk,in:RoundedRectangle(cornerRadius:24))
+    func panel(vertical:CGFloat = 17) -> some View {
+        padding(.horizontal,17).padding(.vertical,vertical).background(milk,in:RoundedRectangle(cornerRadius:24))
             .overlay(RoundedRectangle(cornerRadius:24).stroke(ruleColor))
     }
-    func digits(_ size: CGFloat) -> some View {
-        font(.system(size:size,weight:.medium,design:.rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.45)
+    func digits(_ size: CGFloat, minimum:CGFloat = 0.45) -> some View {
+        font(.system(size:size,weight:.medium,design:.rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(minimum)
     }
 }
 
@@ -198,6 +198,10 @@ enum Sheet: Identifiable {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var dashboardHeight:CGFloat = 700
+}
+
 struct Dashboard: View {
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store: Store
@@ -252,95 +256,115 @@ struct Dashboard: View {
                 if !Task.isCancelled { store.reconcile() }
             }
         }
-        .onChange(of:store.data.stayAwake) { _,val in UIApplication.shared.isIdleTimerDisabled = val && scene == .active }
+        .onChange(of:store.data.stayAwake) { _,val in
+            UIApplication.shared.isIdleTimerDisabled = (val || store.expanded != nil) && scene == .active
+        }
     }
     func screen(_ tab:Page) -> some View {
         ZStack {
             paper.ignoresSafeArea()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing:12) {
+            GeometryReader { viewport in
+                dashboardContent(tab, height:viewport.size.height)
+                    .environment(\.dashboardHeight,viewport.size.height)
+            }
+        }.foregroundStyle(ink).buttonStyle(.plain)
+    }
+    private var settingsButton:some View {
+        Button { sheet = .settings } label: { RoundIcon(symbol:"gearshape") }
+            .accessibilityLabel("Settings")
+    }
+    private func dashboardContent(_ tab:Page, height:CGFloat) -> some View {
+        let short = height < 600
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing:short ? 7:10) {
+                    if !short {
                         HStack(spacing:10) {
                             Brand()
                             Spacer()
-                            Button { sheet = .settings } label: { RoundIcon(symbol:"gearshape") }
-                                .accessibilityLabel("Settings")
-                        }.id("top")
-                        HStack {
-                            Text(tab.rawValue).font(.system(size:40,weight:.bold)).tracking(-1.5).minimumScaleFactor(0.65).lineLimit(1)
-                            Spacer()
-                            if tab == .timers || tab == .alarms || tab == .count {
-                                Button {
-                                    if tab == .alarms { sheet = .alarm(Wake()) }
-                                    else if tab == .count { sheet = .counter(Tally("")) }
-                                    else { sheet = .session(Session("",[Phase("Timer",300)])) }
-                                } label: {
-                                    Label("Add",systemImage:"plus").labelStyle(.titleAndIcon)
-                                        .font(.subheadline.bold()).frame(minHeight:44)
-                                }.accessibilityLabel(tab == .alarms ? "Add alarm":tab == .count ? "Add counter":"Add timer")
-                                    .foregroundStyle(colors.text)
-                            } else if tab == .clock {
-                                Button("Add city") { sheet = .city }.font(.subheadline.bold()).foregroundStyle(colors.text).frame(minHeight:44)
-                            }
-                        }
-                        if let warning = store.liveWarning { Text(warning).font(.footnote).foregroundStyle(dim) }
-                        if store.storageError { Text("Couldn’t access saved data. Changes may not persist.").foregroundStyle(.red) }
-                        if let msg = store.alertMessage, tab == .timers { Text(msg).foregroundStyle(.red).font(.footnote) }
-                        if let undo = store.undoState[tab] {
-                            HStack {
-                                Text(undo.0.stopwatch ? display(undo.0.bank,fractions:true):undo.0.name).lineLimit(1)
-                                Spacer()
-                                Button(undo.0.stopwatch ? "Undo reset":"Undo") { store.restore(tab) }.foregroundStyle(colors.text)
-                                Button { store.undoState[tab] = nil } label: { Image(systemName:"xmark").padding(8) }.accessibilityLabel("Dismiss")
-                            }.panel()
-                        }
-                        switch tab {
-                        case .watch: Watches(sheet:$sheet)
-                        case .timers: Timers()
-                        case .alarms: Alarms(sheet:$sheet)
-                        case .clock: Clocks()
-                        case .count: Counters(sheet:$sheet)
-                        }
-                        if tab == .watch || tab == .timers || tab == .count {
-                            RecentSessions(tab:tab).id(tab)
-                        }
-                    }.frame(maxWidth:610).padding(.horizontal,19).padding(.vertical,16).frame(maxWidth:.infinity)
-                }
-                .safeAreaInset(edge:.bottom) {
-                    let active = store.data.sessions.filter { $0.active && !$0.recorded && ($0.stopwatch ? tab != .watch : tab != .timers || (folder != "All" && $0.folder != folder)) }
-                    if !active.isEmpty {
-                        ScrollView(.horizontal,showsIndicators:false) {
-                            HStack {
-                                ForEach(active) { s in
-                                    Button {
-                                        if s.stopwatch { page = .watch }
-                                        else { folder = "All"; focusTimer = s.id; page = .timers }
-                                    } label: {
-                                        TimelineView(.periodic(from:.now,by:1)) { tick in
-                                            let v = s.elapsed(tick.date)
-                                            Label(s.name+"  "+display(s.waiting(tick.date) ? (s.anchor ?? tick.date).timeIntervalSince(tick.date):s.stopwatch ? floor(v):s.total-v),systemImage:s.stopwatch ? "stopwatch":"timer")
-                                                .font(.subheadline.bold()).monospacedDigit().padding(.horizontal,16).frame(height:44).crystal()
-                                        }
-                                    }
-                                }
-                            }.padding(.horizontal,18).padding(.vertical,6)
+                            settingsButton
                         }
                     }
-                }
-                .safeAreaInset(edge:.bottom,spacing:0) { DeletionBar() }
-                .onChange(of:page) { _,next in
-                    guard next == tab else { return }
-                    if tab == .timers, let id = focusTimer { proxy.scrollTo(id,anchor:.center); focusTimer = nil }
-                    else { proxy.scrollTo("top",anchor:.top) }
-                }
-                .onChange(of:focusTimer) { _,id in
-                    if tab == .timers, page == .timers, let id {
-                        proxy.scrollTo(id,anchor:.center)
-                        focusTimer = nil
+                    HStack {
+                        Text(tab.rawValue).font(.system(size:short ? 29:36,weight:.bold)).tracking(-1.5).minimumScaleFactor(0.65).lineLimit(1)
+                        Spacer()
+                        if tab == .timers || tab == .alarms || tab == .count {
+                            Button {
+                                if tab == .alarms { sheet = .alarm(Wake()) }
+                                else if tab == .count { sheet = .counter(Tally("")) }
+                                else { sheet = .session(Session("",[Phase("Timer",300)])) }
+                            } label: {
+                                Label("Add",systemImage:"plus").labelStyle(.titleAndIcon)
+                                    .font(.subheadline.bold()).frame(minHeight:44)
+                            }.accessibilityLabel(tab == .alarms ? "Add alarm":tab == .count ? "Add counter":"Add timer")
+                                .foregroundStyle(colors.text)
+                        } else if tab == .clock {
+                            Button("Add city") { sheet = .city }.font(.subheadline.bold()).foregroundStyle(colors.text).frame(minHeight:44)
+                        }
+                        if short { settingsButton }
+                    }
+                    if let warning = store.liveWarning { Text(warning).font(.footnote).foregroundStyle(dim) }
+                    if store.storageError { Text("Couldn’t access saved data. Changes may not persist.").foregroundStyle(.red) }
+                    if let msg = store.alertMessage, tab == .timers { Text(msg).foregroundStyle(.red).font(.footnote) }
+                    if let undo = store.undoState[tab] {
+                        HStack {
+                            Text(undo.0.stopwatch ? display(undo.0.bank,fractions:true):undo.0.name).lineLimit(1)
+                            Spacer()
+                            Button(undo.0.stopwatch ? "Undo reset":"Undo") { store.restore(tab) }
+                                .foregroundStyle(colors.text).frame(minHeight:44)
+                            Button { store.undoState[tab] = nil } label: { Image(systemName:"xmark").frame(width:44,height:44) }.accessibilityLabel("Dismiss undo")
+                        }.panel(vertical:4)
+                    }
+                    switch tab {
+                    case .watch: Watches(sheet:$sheet)
+                    case .timers: Timers()
+                    case .alarms: Alarms(sheet:$sheet)
+                    case .clock: Clocks()
+                    case .count: Counters(sheet:$sheet)
+                    }
+                    if tab == .watch || tab == .timers || tab == .count {
+                        RecentSessions(tab:tab) {
+                            withAnimation { proxy.scrollTo("recent",anchor:.top) }
+                        }.id("recent")
+                    }
+                }.frame(maxWidth:610).padding(.horizontal,19).padding(.vertical,short ? 7:10)
+                    .frame(maxWidth:.infinity).id("top")
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge:.bottom,spacing:0) {
+                let active = store.data.sessions.filter { $0.active && !$0.recorded && ($0.stopwatch ? tab != .watch : tab != .timers || (folder != "All" && $0.folder != folder)) }
+                if !active.isEmpty {
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack {
+                            ForEach(active) { s in
+                                Button {
+                                    if s.stopwatch { page = .watch }
+                                    else { folder = "All"; focusTimer = s.id; page = .timers }
+                                } label: {
+                                    TimelineView(.periodic(from:.now,by:1)) { tick in
+                                        let v = s.elapsed(tick.date)
+                                        Label(s.name+"  "+display(s.waiting(tick.date) ? (s.anchor ?? tick.date).timeIntervalSince(tick.date):s.stopwatch ? floor(v):s.total-v),systemImage:s.stopwatch ? "stopwatch":"timer")
+                                            .font(.subheadline.bold()).monospacedDigit().padding(.horizontal,16).frame(height:44).crystal()
+                                    }
+                                }
+                            }
+                        }.padding(.horizontal,18).padding(.vertical,6)
                     }
                 }
             }
-        }.foregroundStyle(ink).buttonStyle(.plain)
+            .safeAreaInset(edge:.bottom,spacing:0) { DeletionBar() }
+            .onChange(of:page) { _,next in
+                guard next == tab else { return }
+                if tab == .timers, let id = focusTimer { proxy.scrollTo(id,anchor:.center); focusTimer = nil }
+                else { proxy.scrollTo("top",anchor:.top) }
+            }
+            .onChange(of:focusTimer) { _,id in
+                if tab == .timers, page == .timers, let id {
+                    proxy.scrollTo(id,anchor:.center)
+                    focusTimer = nil
+                }
+            }
+        }
     }
 }
 

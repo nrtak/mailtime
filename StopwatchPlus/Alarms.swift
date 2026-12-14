@@ -203,7 +203,7 @@ private struct SleepCard:View {
                     save { $0.sound = choice }
                 }))
             }
-        }.panel().disabled(store.alarmBusy)
+        }.panel(vertical:12).disabled(store.alarmBusy)
             .onDisappear { choosingSound = false }
             .sheet(isPresented:$editing) {
                 NavigationStack {
@@ -339,7 +339,7 @@ struct Alarms: View {
     @Binding var sheet:Sheet?
     @State private var pending:Wake?
     var body:some View {
-        VStack(alignment:.leading,spacing:14) {
+        VStack(alignment:.leading,spacing:10) {
             SleepCard()
             if let error = store.alarmMessage {
                 Text(error).font(.subheadline)
@@ -347,7 +347,7 @@ struct Alarms: View {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }.foregroundStyle(colors.text)
             }
-            if store.data.alarms?.isEmpty == false { Divider().padding(.vertical,4) }
+            if store.data.alarms?.isEmpty == false { Divider() }
             ForEach(store.data.alarms ?? []) { alarm in
                 HStack {
                     Button { sheet = .alarm(alarm) } label: {
@@ -367,7 +367,7 @@ struct Alarms: View {
                         if !new && !alarm.weekdays.isEmpty && store.data.confirmOff == true { pending = copy }
                         else { Task { _ = await store.applyAlarm(copy) } }
                     })).labelsHidden().toggleStyle(.switch).tint(colors.switchTint)
-                }.panel().movableCard(.alarms,alarm.id.uuidString).disabled(store.alarmBusy)
+                }.panel(vertical:10).movableCard(.alarms,alarm.id.uuidString).disabled(store.alarmBusy)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
             .confirmationDialog("Turn off repeating alarm?",isPresented:Binding(get:{pending != nil},set:{if !$0 { pending = nil }}),presenting:pending) { item in
@@ -398,7 +398,7 @@ struct AlarmEditor:View {
         } label: {
             Text(Wake.labels[i]).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.68)
                 .foregroundStyle(foreground)
-                .frame(maxWidth:.infinity,minHeight:40)
+                .frame(maxWidth:.infinity,minHeight:44)
                 .background(background,in:RoundedRectangle(cornerRadius:10))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
@@ -441,6 +441,10 @@ struct AlarmEditor:View {
                 }
                 if let error = store.alarmMessage { Text(error).foregroundStyle(.red) }
             }
+            .onChange(of:store.data.alarms?.first(where:{ $0.id == draft.id })?.enabled) { old, current in
+                // A one-shot alarm can be dismissed on the Lock Screen while its editor is open.
+                if old == true && current == false && draft.weekdays.isEmpty { draft.enabled = false }
+            }
             .disabled(store.alarmBusy)
             .interactiveDismissDisabled(store.alarmBusy)
             .navigationTitle("Alarm").navigationBarTitleDisplayMode(.inline)
@@ -464,7 +468,9 @@ struct AlarmEditor:View {
         }
     }
     func submit(_ delete:Bool) {
-        Task { if await store.applyAlarm(draft,delete:delete) { dismiss() } }
+        var alarm = draft
+        alarm.name = alarm.name.trimmingCharacters(in:.whitespacesAndNewlines)
+        Task { if await store.applyAlarm(alarm,delete:delete) { dismiss() } }
     }
 }
 

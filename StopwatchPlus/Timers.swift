@@ -5,7 +5,11 @@ struct Timers: View {
 
     var body: some View {
         let list = store.data.sessions.filter { !$0.stopwatch }
-        VStack(spacing:12) {
+        VStack(spacing:10) {
+            if list.isEmpty {
+                Text("Tap Add to create a timer.").font(.subheadline).foregroundStyle(dim)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
             ForEach(list) { timer in
                 TimerRow(timer:timer).id(timer.id)
                     .movableCard(.timers,timer.id.uuidString)
@@ -74,6 +78,7 @@ struct ToneChoices:View {
 }
 
 private struct TimerRow:View {
+    @Environment(\.dashboardHeight) private var availableHeight
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     let timer:Session
@@ -164,7 +169,7 @@ private struct TimerRow:View {
             HStack(spacing:8) {
                 VStack(alignment:.leading,spacing:0) {
                     if field != .name { titleButton }
-                    let time = Text((overtime ? "+":"")+display(value)).digits(37)
+                    let time = Text((overtime ? "+":"")+display(value)).digits(37,minimum:0.32)
                         .foregroundStyle(timer.active ? colors.text:ink)
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     if timer.started || field == .name { time }
@@ -206,7 +211,8 @@ private struct TimerRow:View {
                 Text(end.formatted(date:.abbreviated,time:.shortened)).font(.caption)
             } else if timer.count > 1 {
                 let summary = timer.steps.map { display(Double($0.seconds)) }.joined(separator:" / ")
-                Text(timer.started ? "\(timer.phase(pos.index).name) · Round \(pos.index/timer.strideCount+1) of \(timer.rounds)" : "\(timer.rounds) rounds · "+summary)
+                let state = timer.active ? "" : "Paused · "
+                Text(timer.started ? state+"\(timer.phase(pos.index).name) · Round \(pos.index/timer.strideCount+1) of \(timer.rounds)" : "\(timer.rounds) rounds · "+summary)
                     .font(.caption).foregroundStyle(dim)
             } else if timer.started {
                 HStack {
@@ -233,7 +239,7 @@ private struct TimerRow:View {
         VStack(alignment:.leading,spacing:8) {
             if field == .name { editName }
             if field == .duration && !timer.started {
-                titleButton
+                Text(timer.name).font(.headline).lineLimit(2)
                 durationControls
             } else {
                 TimelineView(.periodic(from:.now,by:1)) { tick in controls(tick.date) }
@@ -249,7 +255,7 @@ private struct TimerRow:View {
                 }))
             }
         }.font(.subheadline.weight(.semibold)).buttonStyle(.plain).tint(colors.text)
-            .panel()
+            .panel(vertical:availableHeight < 650 ? 7:12)
             .onDisappear { if field == .sound { field = nil } }
             .onChange(of:timer.started) { _,started in if started && field == .duration { field = nil } }
             .contextMenu {
@@ -257,7 +263,10 @@ private struct TimerRow:View {
                 if !timer.started { Button("Delete timer",role:.destructive) { deleting = true } }
             }
             .confirmationDialog("Delete timer?",isPresented:$deleting) {
-                Button("Delete timer",role:.destructive) { store.reset(timer,delete:true) }
+                Button("Delete timer",role:.destructive) {
+                    guard let current = store.data.sessions.first(where:{ $0.id == timer.id }), !current.started else { return }
+                    store.reset(current,delete:true)
+                }
             }
     }
 }

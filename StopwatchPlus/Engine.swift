@@ -76,6 +76,14 @@ public struct Session: Codable, Identifiable {
     public func elapsed(_ now: Date) -> Double {
         bank + (anchor.map { max(0, now.timeIntervalSince($0)) } ?? 0)
     }
+    func progress(at now:Date) -> Double {
+        guard total > 0 else { return 0 }
+        return min(1,max(0,elapsed(now)/total))
+    }
+    func finishTime(at now:Date) -> Date? {
+        guard let anchor, !stopwatch, !done(now) else { return nil }
+        return deadline ?? anchor.addingTimeInterval(total-bank)
+    }
     public func done(_ now: Date) -> Bool { !stopwatch && elapsed(now) + 0.000001 >= total }
     public func lapTime(_ now: Date) -> Double { max(0,elapsed(now) - (splits.last?.stamp ?? 0)) }
     public var best: Double? { splits.map(\.duration).min() }
@@ -136,7 +144,10 @@ public struct Session: Codable, Identifiable {
             }
         }
         let mid = start.addingTimeInterval(total/2)
-        if halfway && mid > now { events.append(("Halfway",mid)) }
+        // A phase announcement at halfway already marks the transition.
+        if halfway && mid > now && !events.contains(where:{ abs($0.1.timeIntervalSince(mid)) < 0.001 }) {
+            events.append(("Halfway",mid))
+        }
         events.append(("Finished",deadline ?? start.addingTimeInterval(total)))
         return events.sorted { $0.1 < $1.1 }
     }
@@ -152,10 +163,12 @@ public struct Tally: Codable, Identifiable {
     public var previous: Int?
     var highWater:Int?
     var previousHigh:Int?
+    var resetRecordID:UUID?
     public init(_ name:String) { self.name = name }
     public mutating func set(_ next:Int) {
         let updated = min(999999999,max(0,next))
         guard value != updated else { return }
+        resetRecordID = nil
         previous = value
         previousHigh = max(value,highWater ?? 0)
         highWater = max(updated,previousHigh ?? 0)
@@ -178,6 +191,7 @@ public struct Record: Identifiable, Codable {
     public var duration: Double
     public var action: String
     public var splits: [Split]
+    var countValue:Int?
     var tags:String?
     public var notes: String?
     public var plan: Double?
@@ -187,9 +201,9 @@ public struct Record: Identifiable, Codable {
 public struct Ledger: Codable {
     public var sessions: [Session] = [
         Session("Stopwatch"),
-        Session("Example 1",[Phase("Focus",1500)]),
-        Session("Example 2",[Phase("Steep",180)]),
-        Session("Example 3",[Phase("Work",40),Phase("Rest",20)],8)
+        Session("Focus",[Phase("Focus",1500)]),
+        Session("Tea",[Phase("Steep",180)]),
+        Session("Intervals",[Phase("Work",40),Phase("Rest",20)],8)
     ]
     public var counters = [Tally("Reps"),Tally("Glasses of water")]
     public var cities = ["Asia/Tokyo","Europe/London","America/New_York"]
@@ -198,6 +212,7 @@ public struct Ledger: Codable {
     var removedRecords:Set<UUID>?
     var groups:[TimerGroup]?
     var theme:String?
+    var accentName:String?
     var face:String?
     var clockStyle:String?
     var clockColor:String?
@@ -250,6 +265,25 @@ public struct Ledger: Codable {
         }
         sessions.removeAll { $0.stopwatch }
         sessions.insert(primary,at:0)
+    }
+    mutating func resetCount(_ id:UUID, at date:Date = Date()) {
+        guard let i = counters.firstIndex(where:{ $0.id == id }), counters[i].value != 0 else { return }
+        let tally = counters[i]
+        counters[i].set(0)
+        guard remember else { return }
+        var row = Record(name:tally.name,date:date,duration:0,action:"Counter",splits:[])
+        row.countValue = tally.value
+        history.insert(row,at:0)
+        history = Array(history.prefix(300))
+        counters[i].resetRecordID = row.id
+    }
+    mutating func undoCount(_ id:UUID) {
+        guard let i = counters.firstIndex(where:{ $0.id == id }), counters[i].previous != nil else { return }
+        if let rowID = counters[i].resetRecordID {
+            history.removeAll { $0.id == rowID }
+            counters[i].resetRecordID = nil
+        }
+        counters[i].undo()
     }
     public mutating func archive(_ s: Session, at date: Date) {
         if !s.stopwatch, s.deadline == nil, !s.recorded, s.started, s.done(date) {

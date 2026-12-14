@@ -4,12 +4,66 @@ import XCTest
 final class EngineTests:XCTestCase {
     let zero = Date(timeIntervalSinceReferenceDate:600000000)
     func at(_ t:Double)->Date { zero.addingTimeInterval(t) }
-    func testWakeUsesOriginalRecordings() {
+    func testProgressAndEndTimeFollowPauseAndResume() {
+        var timer = Session("Tea",[Phase("Steep",180)])
+        timer.toggle(zero)
+        XCTAssertEqual(timer.progress(at:at(45)),0.25)
+        XCTAssertEqual(timer.finishTime(at:at(45)),at(180))
+        timer.toggle(at(45))
+        XCTAssertEqual(timer.progress(at:at(100)),0.25)
+        XCTAssertNil(timer.finishTime(at:at(100)))
+        timer.toggle(at(120))
+        XCTAssertEqual(timer.finishTime(at:at(125)),at(255))
+        XCTAssertEqual(timer.progress(at:at(260)),1)
+        XCTAssertNil(timer.finishTime(at:at(260)))
+    }
+    func testWakeCountdownAndWeekends() {
+        var wake = Wake()
+        wake.weekdays = [5,6]
+        XCTAssertEqual(wake.summary,"Weekends")
+        XCTAssertEqual(Wake.countdown(to:at(3600),from:zero),"1h")
+        XCTAssertEqual(Wake.countdown(to:at(3601),from:zero),"1h 1m")
+        XCTAssertEqual(Wake.countdown(to:at(59),from:zero),"1m")
+    }
+    func testWakeUsesStandardTones() throws {
+        XCTAssertEqual(WakeSound.allCases.map(\.rawValue),["System","Classic","Chime","Pulse","Bell","Sunrise"])
         var plan = SleepPlan()
+        var alarm = Wake()
+        XCTAssertEqual(plan.sound,.system)
+        XCTAssertEqual(alarm.alarmSound,.system)
+        XCTAssertNil(plan.filename)
         for sound in WakeSound.allCases {
             plan.sound = sound
+            alarm.sound = sound
+            let restored = try JSONDecoder().decode(Wake.self,from:JSONEncoder().encode(alarm))
+            XCTAssertEqual(restored.alarmSound,sound)
+            let sleep = try JSONDecoder().decode(SleepPlan.self,from:JSONEncoder().encode(plan))
+            XCTAssertEqual(sleep.sound,sound)
+            XCTAssertEqual(plan.filename,restored.alarmSound.filename)
             if sound == .system { XCTAssertNil(plan.filename) }
-            else { XCTAssertEqual(plan.filename,sound.rawValue.replacingOccurrences(of:" ",with:"")+".wav") }
+            else {
+                XCTAssertEqual(plan.filename,"Alarm" + sound.rawValue + ".wav")
+                XCTAssertNotNil(Bundle.main.url(forResource:try XCTUnwrap(plan.filename),withExtension:nil))
+            }
+        }
+    }
+    func testLegacySleepSoundsKeepAlarmIdentityAndSchedule() throws {
+        for enabled in [true,false] {
+            var plan = SleepPlan()
+            plan.wake.enabled = enabled
+            plan.wake.hour = 6
+            plan.wake.minute = 35
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(plan)) as? [String:Any])
+            for old in ["Ocean Waves","Jungle Dawn","Forest Birds","Soft Rain","Beach","System"] {
+                json["sound"] = old
+                let decoded = try JSONDecoder().decode(SleepPlan.self,from:JSONSerialization.data(withJSONObject:json))
+                XCTAssertEqual(decoded.sound,.system)
+                XCTAssertEqual(decoded.wake.id,plan.wake.id)
+                XCTAssertEqual(decoded.wake.hour,6)
+                XCTAssertEqual(decoded.wake.minute,35)
+                XCTAssertEqual(decoded.wake.enabled,enabled)
+                XCTAssertEqual(decoded.needsSoundUpdate == true,enabled && old != "System")
+            }
         }
     }
     func testSleepIsSeparateAndOneShot() {
@@ -138,6 +192,27 @@ final class EngineTests:XCTestCase {
         XCTAssertEqual(s.total,55)
         s.reset()
         XCTAssertEqual(s.total,60)
+    }
+    func testPhaseAndHalfwayAtSameTimeGiveOneCue() {
+        var timer = Session("Intervals",[Phase("Run",30),Phase("Rest",30)])
+        timer.halfway = true
+        timer.toggle(zero)
+        let cues = timer.cues(at(1))
+        XCTAssertEqual(cues.map { $0.1 },[at(30),at(60)])
+        XCTAssertTrue(cues.first?.0.hasPrefix("Rest") == true)
+        XCTAssertEqual(cues.last?.0,"Finished")
+        timer.toggle(at(10))
+        XCTAssertTrue(timer.cues(at(20)).isEmpty)
+        timer.toggle(at(25))
+        XCTAssertEqual(timer.cues(at(25)).map { $0.1 },[at(45),at(75)])
+    }
+    func testHalfwayKeptBetweenPhases() {
+        var timer = Session("Intervals",[Phase("Run",40),Phase("Rest",20)])
+        timer.halfway = true
+        timer.toggle(zero)
+        XCTAssertEqual(timer.cues(at(1)).map { $0.1 },[at(30),at(40),at(60)])
+        XCTAssertEqual(timer.cues(at(30)).map { $0.1 },[at(40),at(60)])
+        XCTAssertTrue(timer.cues(at(60)).isEmpty)
     }
     func testFinalAlertAlwaysKept() {
         var a = Session("A",[Phase("A",5),Phase("B",2)],64)

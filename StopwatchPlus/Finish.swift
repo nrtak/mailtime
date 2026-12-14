@@ -48,7 +48,12 @@ struct FinishTogether:View {
                                 simultaneous = group.simultaneous
                                 failed = ids != group.members
                             }.disabled(!group.members.isSubset(of:Set(ready.map(\.id))))
-                        }.onDelete { indices in store.data.groups?.remove(atOffsets:indices); store.persist() }
+                        }.onDelete { indices in
+                            let removed = indices.map { ($0,groups[$0]) }
+                            store.rememberDeletion("Timer group deleted",.groups(removed))
+                            store.data.groups?.remove(atOffsets:indices)
+                            store.persist()
+                        }
                         Text("A group is available when all its timers are ready.").font(.caption)
                     }
                 }
@@ -108,11 +113,12 @@ struct FinishTogether:View {
                     Text("Choose a later finish to allow time for the longest timer.").foregroundStyle(.red)
                 }
             }
+            .safeAreaInset(edge:.bottom) { DeletionBar() }
             .navigationTitle("Timer groups").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button(custom ? "Schedule":"Start") {
+                    Button {
                         let now = Date()
                         let target = custom ? end:now.addingTimeInterval(longest)
                         guard store.data.coordinate(ids,by:target,now:now,together:simultaneous) else { failed = true; return }
@@ -120,12 +126,15 @@ struct FinishTogether:View {
                         if !title.isEmpty {
                             store.data.groups = [TimerGroup(name:title,members:ids,simultaneous:simultaneous)] + (store.data.groups ?? [])
                         }
-                        store.undoState = nil
+                        store.undoState[.timers] = nil
                         store.persist()
                         store.refresh(ask:true)
                         store.syncActivities()
                         store.pulse()
                         dismiss()
+                    } label: {
+                        if custom { Text("Schedule") }
+                        else { Label("Start",systemImage:"play.fill").labelStyle(.titleAndIcon) }
                     }.disabled(ids.count < 2 || (!simultaneous && custom && end.timeIntervalSinceNow < longest))
                 }
             }.onChange(of:simultaneous) { _,_ in custom = false; failed = false }.onChange(of:end) { _,_ in failed = false }

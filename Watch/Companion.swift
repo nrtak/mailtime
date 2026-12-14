@@ -16,7 +16,7 @@ import SwiftUI
                             Text(item.name).lineLimit(1)
                             TimelineView(.periodic(from:.now,by:1)) { time in
                                 let delta = item.running ? max(0,time.date.timeIntervalSince(item.stamp)):0
-                                let n = max(0,Int(ceil(item.seconds + (item.watch ? delta:-delta))))
+                                let n = max(0,Int(item.watch ? floor(item.seconds + delta):ceil(item.seconds - delta)))
                                 Text(String(format:"%02d:%02d",n/60,n%60)).monospacedDigit().font(.title3)
                             }
                             HStack {
@@ -29,7 +29,7 @@ import SwiftUI
                             }.buttonStyle(.bordered)
                         }
                     }
-                    Button("Start stopwatch") { link.send("quick",minutes:0) }.tint(Color(red:8/255,green:191/255,blue:188/255))
+                    Button { link.send("quick",minutes:0) } label: { Label("Start stopwatch",systemImage:"play.fill").labelStyle(.titleAndIcon) }.tint(Color(red:8/255,green:191/255,blue:188/255))
                     HStack {
                         ForEach([1,3,5],id:\.self) { n in Button("\(n)m") { link.send("quick",minutes:n) } }
                     }.buttonStyle(.bordered)

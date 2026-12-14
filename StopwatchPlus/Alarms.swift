@@ -12,7 +12,8 @@ struct Wake: Identifiable, Codable {
     var enabled = true
     var snooze:Int?
     var sleepMinutes:Int?
-    var sound:Tone?
+    var sound:WakeSound?
+    var alarmSound:WakeSound { sound ?? .system }
     func next(_ now:Date, calendar:Calendar = .current) -> Date? {
         guard enabled else { return nil }
         var date = now
@@ -31,7 +32,15 @@ struct Wake: Identifiable, Codable {
         let days = Self.days.indices.filter { weekdays.contains($0) }.map { Self.days[$0] }
         return .relative(.init(time:time,repeats:days.isEmpty ? .never:.weekly(days)))
     }
+    static func countdown(to date:Date, from now:Date) -> String {
+        let minutes = max(1,Int(ceil(date.timeIntervalSince(now)/60)))
+        let hours = minutes/60
+        if hours == 0 { return "\(minutes)m" }
+        if minutes%60 == 0 { return "\(hours)h" }
+        return "\(hours)h \(minutes%60)m"
+    }
     var summary: String {
+        if weekdays == [5,6] { return "Weekends" }
         if weekdays.isEmpty { return "Once" }
         if weekdays.count == 7 { return "Every day" }
         if weekdays == Set(0...4) { return "Weekdays" }
@@ -43,14 +52,18 @@ struct Wake: Identifiable, Codable {
 }
 
 enum WakeSound:String,Codable,CaseIterable {
-    case ocean = "Ocean Waves", beach = "Beach", jungle = "Jungle Dawn", rain = "Soft Rain", birds = "Forest Birds", system = "System"
-    var filename:String? {
-        guard self != .system else { return nil }
-        return rawValue.replacingOccurrences(of:" ",with:"") + ".wav"
+    case system = "System", classic = "Classic", chime = "Chime"
+    case pulse = "Pulse", bell = "Bell", sunrise = "Sunrise"
+    var filename:String? { self == .system ? nil:"Alarm" + rawValue + ".wav" }
+
+    init(from decoder:Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = WakeSound(rawValue:value) ?? .system
     }
 }
 
 private struct WakePlayer:View {
+    @Environment(\.calicoColors) private var colors
     let file:String
     @State private var player:AVAudioPlayer?
     @State private var failed = false
@@ -71,9 +84,9 @@ private struct WakePlayer:View {
             } catch { failed = true }
         } label: {
             Image(systemName:player == nil ? "play.fill":"stop.fill")
-                .frame(width:44,height:44).foregroundStyle(sea)
-                .background(dialAccent.opacity(0.14),in:Circle())
-        }.accessibilityLabel(player == nil ? "Preview wake-up sound":"Stop preview")
+                .frame(width:44,height:44).foregroundStyle(colors.text)
+                .background(colors.accent.opacity(0.14),in:Circle())
+        }.accessibilityLabel(player == nil ? "Preview alarm sound":"Stop preview")
             .task(id:player != nil) {
                 guard let audio = player else { return }
                 while !Task.isCancelled && audio.isPlaying {
@@ -88,11 +101,41 @@ private struct WakePlayer:View {
 }
 
 
-struct SleepPlan:Codable {
-    var sound:WakeSound = .ocean
-    var filename:String? { sound.filename }
+private struct AlarmSounds:View {
+    let title:String
+    @Binding var sound:WakeSound
+    var body:some View {
+        VStack(spacing:6) {
+            HStack(spacing:8) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer(minLength:0)
+                if let file = sound.filename { WakePlayer(file:file).id(file) }
+            }.frame(minHeight:44)
+            ToneChoices(selection:Binding(get:{ sound.rawValue },set:{ name in
+                if let choice = WakeSound(rawValue:name), choice != sound { sound = choice }
+            }),choices:WakeSound.allCases.map(\.rawValue),columns:3)
+        }.buttonStyle(.plain)
+    }
+}
 
+struct SleepPlan:Codable {
+    var sound:WakeSound = .system
+    var filename:String? { sound.filename }
     var wake = Wake(name:"Wake up",enabled:false)
+    var needsSoundUpdate:Bool?
+
+    init() {}
+
+    private enum CodingKeys:String,CodingKey { case sound, wake, needsSoundUpdate }
+    init(from decoder:Decoder) throws {
+        let values = try decoder.container(keyedBy:CodingKeys.self)
+        wake = try values.decode(Wake.self,forKey:.wake)
+        let raw = try values.decodeIfPresent(String.self,forKey:.sound)
+        let selected = raw.flatMap { WakeSound(rawValue:$0) }
+        sound = selected ?? .system
+        let pending = try values.decodeIfPresent(Bool.self,forKey:.needsSoundUpdate)
+        needsSoundUpdate = wake.enabled && (selected == nil || pending == true) ? true:nil
+    }
 }
 
 extension Ledger {
@@ -100,6 +143,7 @@ extension Ledger {
 }
 
 private struct SleepCard:View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @State private var initial = SleepPlan()
     private var plan:SleepPlan { store.data.sleepPlan ?? initial }
@@ -118,53 +162,49 @@ private struct SleepCard:View {
         }
     }
 
-    private var soundOptions:some View {
-        HStack(spacing:6) {
-            Text("Wake-up sound").font(.subheadline).layoutPriority(1)
-            Spacer(minLength:0)
-            Picker("Wake-up sound",selection:Binding(get:{plan.sound},set:{ sound in
-                save { $0.sound = sound }
-            })) {
-                ForEach(WakeSound.allCases,id:\.self) { sound in
-                    Text(sound.rawValue).tag(sound)
-                }
-            }.labelsHidden().pickerStyle(.menu).tint(sea).font(.subheadline.weight(.semibold))
-            if let file = plan.filename { WakePlayer(file:file).id(file) }
-        }.frame(minHeight:44)
-    }
-
+    @State private var choosingSound = false
     @State private var editing = false
     @State private var selectedTime = Date()
 
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack {
+            HStack(spacing:8) {
                 Button {
                     selectedTime = plan.wake.date
                     editing = true
                 } label: {
                     VStack(alignment:.leading,spacing:4) {
-                        Text(clockText(plan.wake.date,.current,store.data.use24)).digits(37)
                         Text("Sleep").font(.headline)
-                        if plan.wake.enabled {
+                        Text(clockText(plan.wake.date,.current,store.data.use24)).digits(37)
+                        if plan.wake.enabled && AlarmManager.shared.authorizationState == .authorized {
                             TimelineView(.periodic(from:.now,by:30)) { tick in
                                 if let date = plan.wake.next(tick.date) {
-                                    let minutes = max(1,Int(ceil(date.timeIntervalSince(tick.date)/60)))
-                                    let hours = minutes >= 60 ? String(minutes/60)+"h ":""
-                                    Text("Rings in "+hours+String(minutes%60)+"m")
+                                    Text("Rings in "+Wake.countdown(to:date,from:tick.date))
                                 }
                             }.font(.caption).foregroundStyle(dim)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 }.accessibilityHint("Change wake-up time")
+                Button { choosingSound.toggle() } label: {
+                    Image(systemName:"slider.horizontal.3").font(.title3.weight(.medium))
+                        .foregroundStyle(choosingSound ? colors.text:ink)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                        .background(colors.accent.opacity(choosingSound ? 0.14:0),in:Circle())
+                }.buttonStyle(.plain).accessibilityLabel("Wake-up sound settings")
+                    .accessibilityValue(plan.sound.rawValue + (choosingSound ? ", expanded":", collapsed"))
                 Toggle("Sleep alarm",isOn:Binding(get:{plan.wake.enabled},set:{on in
                     save { $0.wake.enabled = on }
-                })).labelsHidden().toggleStyle(.switch).tint(dialAccent)
+                })).labelsHidden().toggleStyle(.switch).tint(colors.switchTint)
                     .accessibilityHint("Rings once, then turns off")
             }
-            Divider()
-            soundOptions
+            if choosingSound {
+                Divider()
+                AlarmSounds(title:"Wake-up sound",sound:Binding(get:{ plan.sound },set:{ choice in
+                    save { $0.sound = choice }
+                }))
+            }
         }.panel().disabled(store.alarmBusy)
+            .onDisappear { choosingSound = false }
             .sheet(isPresented:$editing) {
                 NavigationStack {
                     DatePicker("Wake-up time",selection:$selectedTime,displayedComponents:.hourAndMinute)
@@ -194,12 +234,17 @@ private struct SleepCard:View {
 private struct WakeMetadata: AlarmMetadata { }
 
 extension Store {
+    private var permissionWarning:String? {
+        let enabled = data.sleepPlan?.wake.enabled == true || data.alarms?.contains(where:{ $0.enabled }) == true
+        guard enabled && AlarmManager.shared.authorizationState != .authorized else { return nil }
+        return "Alarms are blocked. Allow alarms for Calico Clock in iOS Settings."
+    }
     func synchronizeAlarms() {
         let stored = data.alarms ?? []
         guard !alarmBusy, !stored.isEmpty || data.sleepPlan?.wake.enabled == true else { return }
         let manager = AlarmManager.shared
         guard manager.authorizationState == .authorized else {
-            alarmMessage = "Alarms need permission. Check Calico Clock in iOS Settings."
+            alarmMessage = permissionWarning
             return
         }
         do {
@@ -219,7 +264,16 @@ extension Store {
         } catch { alarmMessage = "Unable to check alarm status. Try again." }
     }
 
-    func applyAlarm(_ item:Wake, delete:Bool = false, sleep:SleepPlan? = nil) async -> Bool {
+    // Only replace an existing pending wake-up. Never re-arm a dismissed alarm.
+    func updateLegacyWakeSound() async {
+        guard !alarmBusy, let plan = data.sleepPlan, plan.needsSoundUpdate == true,
+              plan.wake.enabled, AlarmManager.shared.authorizationState == .authorized,
+              let pending = try? AlarmManager.shared.alarms,
+              pending.contains(where:{ $0.id == plan.wake.id && $0.state == .scheduled }) else { return }
+        _ = await applyAlarm(plan.wake,sleep:plan,updatingSound:true)
+    }
+
+    func applyAlarm(_ item:Wake, delete:Bool = false, sleep:SleepPlan? = nil, updatingSound:Bool = false) async -> Bool {
         guard !alarmBusy else { return false }
         guard !storageError else { alarmMessage = "Cannot save alarms while device storage is unavailable."; return false }
         alarmBusy = true
@@ -227,8 +281,8 @@ extension Store {
         let manager = AlarmManager.shared
         do {
             if !delete && item.enabled {
-                let authorization = try await manager.requestAuthorization()
-                guard authorization == .authorized else {
+                if !updatingSound { _ = try await manager.requestAuthorization() }
+                guard manager.authorizationState == .authorized else {
                     alarmMessage = "Allow alarms for Calico Clock in iOS Settings to turn this alarm on."
                     return false
                 }
@@ -237,16 +291,11 @@ extension Store {
                 let alert = delay == 0 ? AlarmPresentation.Alert(title:title):
                     AlarmPresentation.Alert(title:title,secondaryButton:AlarmButton(text:"Snooze",textColor:.white,systemImageName:"zzz"),secondaryButtonBehavior:.countdown)
                 let attributes = AlarmAttributes(presentation:AlarmPresentation(alert:alert),
-                                                 metadata:WakeMetadata(),tintColor:actionFill)
-                let filename:String?
-                if let sleep {
-                    filename = sleep.filename
-                    if let filename, Bundle.main.url(forResource:filename,withExtension:nil) == nil {
-                        alarmMessage = "This wake-up sound is missing. Choose System or another sound."
-                        return false
-                    }
-                } else {
-                    filename = item.sound.map { $0.rawValue+".wav" }
+                                                 metadata:WakeMetadata(),tintColor:CalicoColors.named(data.accentName).accent)
+                let filename = (sleep?.sound ?? item.alarmSound).filename
+                if let filename, Bundle.main.url(forResource:filename,withExtension:nil) == nil {
+                    alarmMessage = "This alarm sound is missing. Choose System or another sound."
+                    return false
                 }
                 let config = AlarmManager.AlarmConfiguration<WakeMetadata>(
                     countdownDuration:delay > 0 ? .init(preAlert:nil,postAlert:Double(delay*60)):nil,
@@ -258,17 +307,24 @@ extension Store {
                     try manager.cancel(id:item.id)
                 }
             }
-            if let sleep {
+            if var sleep {
+                sleep.needsSoundUpdate = nil
                 data.sleepPlan = sleep
             } else {
                 var rows = data.alarms ?? []
-                rows.removeAll { $0.id == item.id }
-                if !delete { rows.append(item) }
-                data.alarms = rows.sorted { $0.hour*60+$0.minute < $1.hour*60+$1.minute }
+                if let i = rows.firstIndex(where:{ $0.id == item.id }) {
+                    if delete {
+                        let removed = rows.remove(at:i)
+                        rememberDeletion("Alarm deleted",.alarm(removed,i,removed.next(Date())))
+                    } else { rows[i] = item }
+                } else if !delete {
+                    rows.append(item)
+                }
+                data.alarms = rows
             }
             persist()
-            alarmMessage = nil
-            pulse()
+            alarmMessage = permissionWarning
+            if !updatingSound { pulse() }
             return true
         } catch {
             alarmMessage = "The alarm change could not be confirmed. Check permissions and try again."
@@ -278,6 +334,7 @@ extension Store {
 }
 
 struct Alarms: View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @Binding var sheet:Sheet?
     @State private var pending:Wake?
@@ -288,16 +345,9 @@ struct Alarms: View {
                 Text(error).font(.subheadline)
                 Button("Open iOS Settings") {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }.foregroundStyle(sea)
+                }.foregroundStyle(colors.text)
             }
-            HStack {
-                Text("My Alarms").font(.title3.bold())
-                Spacer()
-                Button { sheet = .alarm(Wake()) } label: {
-                    Label("Add alarm",systemImage:"plus").font(.subheadline.bold())
-                        .frame(minHeight:44)
-                }.foregroundStyle(sea)
-            }
+            if store.data.alarms?.isEmpty == false { Divider().padding(.vertical,4) }
             ForEach(store.data.alarms ?? []) { alarm in
                 HStack {
                     Button { sheet = .alarm(alarm) } label: {
@@ -305,9 +355,8 @@ struct Alarms: View {
                             Text(clockText(alarm.date,.current,store.data.use24)).digits(37)
                             Text(alarm.name).font(.headline).lineLimit(1)
                             TimelineView(.periodic(from:.now,by:30)) { tick in
-                                if let next = alarm.next(tick.date) {
-                                    let minutes = max(1,Int(ceil(next.timeIntervalSince(tick.date)/60)))
-                                    Text(alarm.summary+" · In "+String(minutes/60)+"h "+String(minutes%60)+"m")
+                                if AlarmManager.shared.authorizationState == .authorized, let next = alarm.next(tick.date) {
+                                    Text(alarm.summary+" · In "+Wake.countdown(to:next,from:tick.date))
                                 } else { Text(alarm.summary) }
                             }.font(.caption).foregroundStyle(dim)
                         }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
@@ -317,8 +366,8 @@ struct Alarms: View {
                         copy.enabled = new
                         if !new && !alarm.weekdays.isEmpty && store.data.confirmOff == true { pending = copy }
                         else { Task { _ = await store.applyAlarm(copy) } }
-                    })).labelsHidden().toggleStyle(.switch).tint(dialAccent)
-                }.panel().disabled(store.alarmBusy)
+                    })).labelsHidden().toggleStyle(.switch).tint(colors.switchTint)
+                }.panel().movableCard(.alarms,alarm.id.uuidString).disabled(store.alarmBusy)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
             .confirmationDialog("Turn off repeating alarm?",isPresented:Binding(get:{pending != nil},set:{if !$0 { pending = nil }}),presenting:pending) { item in
@@ -328,6 +377,7 @@ struct Alarms: View {
 }
 
 struct AlarmEditor:View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
     @State var draft:Wake
@@ -345,31 +395,43 @@ struct AlarmEditor:View {
                 Section {
                     DatePicker("Time",selection:time,displayedComponents:.hourAndMinute).datePickerStyle(.wheel).labelsHidden()
                     TextField("Alarm label",text:$draft.name)
-                    if store.data.alarms?.contains(where:{$0.id == draft.id}) == true { Toggle("Enabled",isOn:$draft.enabled).tint(dialAccent) }
+                    if store.data.alarms?.contains(where:{$0.id == draft.id}) == true { Toggle("Enabled",isOn:$draft.enabled).tint(colors.switchTint) }
                 }
                 Section {
-                    DisclosureGroup("Repeat · "+draft.summary) {
-                    HStack {
-                        Button("Once") { draft.weekdays = [] }
-                        Spacer()
-                        Button("Weekdays") { draft.weekdays = Set(0...4) }
-                        Spacer()
-                        Button("Daily") { draft.weekdays = Set(0...6) }
-                    }.buttonStyle(.borderless)
-                    ForEach(Wake.labels.indices,id:\.self) { i in
-                        Toggle(Wake.labels[i],isOn:Binding(get:{ draft.weekdays.contains(i) },set:{ on in
-                            if on { draft.weekdays.insert(i) } else { draft.weekdays.remove(i) }
-                        })).tint(dialAccent)
+                    VStack(alignment:.leading,spacing:6) {
+                        HStack {
+                            Text("Repeat").font(.subheadline.bold())
+                            Spacer()
+                            Text(draft.summary).font(.caption).foregroundStyle(dim)
+                        }
+                        HStack(spacing:3) {
+                            ForEach(Wake.labels.indices,id:.self) { i in
+                                let on = draft.weekdays.contains(i)
+                                Button {
+                                    if on { draft.weekdays.remove(i) } else { draft.weekdays.insert(i) }
+                                } label: {
+                                    Text(Wake.labels[i]).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.68)
+                                        .foregroundStyle(on ? colors.label:ink)
+                                        .frame(maxWidth:.infinity,minHeight:40)
+                                        .background(on ? colors.button:milk,in:RoundedRectangle(cornerRadius:10))
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected:[])
+                            }
+                        }
+                        HStack {
+                            Button("Once") { draft.weekdays = [] }
+                            Spacer()
+                            Button("Weekdays") { draft.weekdays = Set(0...4) }
+                            Spacer()
+                            Button("Daily") { draft.weekdays = Set(0...6) }
+                        }.buttonStyle(.borderless).font(.subheadline.weight(.medium)).frame(minHeight:36)
                     }
-                    }
-                    DisclosureGroup("Sound and snooze") {
-                    Picker("Sound",selection:$draft.sound) {
-                        Text("System").tag(Optional<Tone>.none)
-                        ForEach([Tone.bell,.pulse,.chime],id:\.self) { tone in Text(tone.rawValue).tag(Optional(tone)) }
-                    }
+                }
+                Section {
+                    AlarmSounds(title:"Sound",sound:Binding(get:{ draft.alarmSound },
+                        set:{ draft.sound = $0 == .system ? nil:$0 }))
                     Stepper((draft.snooze ?? 0) == 0 ? "Snooze off":"Snooze · \(draft.snooze ?? 0) min",
                             value:Binding(get:{draft.snooze ?? 0},set:{draft.snooze = $0}),in:0...30)
-                }
                 }
                 if store.data.alarms?.contains(where:{$0.id == draft.id}) == true {
                     Button("Delete alarm",role:.destructive) { confirm = true }

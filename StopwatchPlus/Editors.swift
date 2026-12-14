@@ -5,36 +5,35 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 struct Editor: View {
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var store:Store
     @State private var deleting = false
     @State var draft: Session
     var commit:(Session)->Void
-    @State private var routine = false
-    @State private var chooseAudio = false
-    @State private var audioError = false
-    @State private var event = false
-    @State private var target = Date().addingTimeInterval(3600)
+
+    private var exists:Bool { store.data.sessions.contains { $0.id == draft.id } }
+    private var valid:Bool {
+        if draft.stopwatch { return !name.isEmpty }
+        return draft.steps.allSatisfy { (1...8553600).contains($0.seconds) }
+    }
+    private var name:String { draft.name.trimmingCharacters(in:.whitespacesAndNewlines) }
     private func finish(start:Bool) {
-        let now = Date()
+        guard valid else { return }
         var value = draft
-        if event {
-            guard target > now else { return }
-            value.anchor = now; value.deadline = target; value.overtime = true
-            value.rounds = 1; value.steps = [Phase("Event",1)]
-        }
-        if value.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-            value.name = event ? "Event":display(value.total)+" timer"
-        }
+        value.name = name.isEmpty ? display(value.total)+" timer":name
         value.quick = nil
-        if start { value.toggle(now) }
+        if start { value.toggle(Date()) }
         commit(value)
         dismiss()
     }
-    var valid:Bool {
-        (!draft.stopwatch || !draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) &&
-        (draft.stopwatch || (event ? target > Date() : draft.steps.allSatisfy { $0.seconds > 0 && $0.seconds <= 8553600 && !$0.name.isEmpty }))
+    private var sound:Binding<String> {
+        Binding(get:{ draft.soundFile != nil && draft.tone != .silent ? "Custom":draft.tone.rawValue },
+                set:{ choice in
+                    if let tone = Tone(rawValue:choice) {
+                        draft.soundFile = nil
+                        draft.tone = tone
+                    }
+                })
     }
     var body:some View {
         NavigationStack {
@@ -42,126 +41,46 @@ struct Editor: View {
                 if draft.stopwatch {
                     TextField("Name",text:$draft.name)
                 } else {
-                    Picker("Mode",selection:$event) {
-                        Text("Countdown").tag(false)
-                        Text("Date & time").tag(true)
-                    }.pickerStyle(.segmented)
-                    if event {
-                        DatePicker("Target",selection:$target,in:Date()...)
-                        Text("Starts on save and counts up after the event.").font(.footnote)
-                    } else {
-                        if !routine && draft.count == 1 {
-                            Section {
-                                HStack {
-                                    DurationPart(seconds:$draft.steps[0].seconds,unit:3600,limit:2376,label:"Hours")
-                                    DurationPart(seconds:$draft.steps[0].seconds,unit:60,limit:59,label:"Min")
-                                    DurationPart(seconds:$draft.steps[0].seconds,unit:1,limit:59,label:"Sec")
+                    Section("Duration") {
+                        ForEach($draft.steps) { $step in
+                            VStack(alignment:.leading,spacing:6) {
+                                if draft.count > 1 { Text(step.name).font(.subheadline.bold()) }
+                                HStack(spacing:10) {
+                                    DurationPart(seconds:$step.seconds,unit:3600,limit:2376,label:"Hours")
+                                    DurationPart(seconds:$step.seconds,unit:60,limit:59,label:"Minutes")
+                                    DurationPart(seconds:$step.seconds,unit:1,limit:59,label:"Seconds")
                                 }
-                                Button("Advanced · Intervals and repeats",systemImage:"repeat") { routine = true }
                             }
-                        } else {
-                        Section("Templates") {
-                            HStack {
-                                Button("Pomodoro") { draft.steps = [Phase("Focus",1500),Phase("Break",300)]; draft.rounds = 4 }
-                                Spacer()
-                                Button("Tabata") { draft.steps = [Phase("Work",20),Phase("Rest",10)]; draft.rounds = 8 }
-                                Spacer()
-                                Button("EMOM") { draft.steps = [Phase("Move",60)]; draft.rounds = 10 }
-                            }.buttonStyle(.borderless)
                         }
-                        Section("Steps in order") {
-                            ForEach($draft.steps) { $step in
-                                VStack {
-                                    TextField("Step name",text:$step.name)
-                                    HStack {
-                                        DurationPart(seconds:$step.seconds,unit:3600,limit:2376,label:"Hours")
-                                        DurationPart(seconds:$step.seconds,unit:60,limit:59,label:"Min")
-                                        DurationPart(seconds:$step.seconds,unit:1,limit:59,label:"Sec")
-                                    }
-                                }
-                            }.onDelete { indices in
-                                if indices.count < draft.steps.count { draft.steps.remove(atOffsets:indices) }
-                            }.onMove { draft.steps.move(fromOffsets:$0,toOffset:$1) }
-                            HStack {
-                                Button("Add step",systemImage:"plus") { draft.steps.append(Phase("Step \(draft.steps.count+1)",60)) }
-                                    .disabled(draft.steps.count >= 32)
-                                Spacer()
-                                if draft.steps.count > 1 { EditButton() }
-                            }.buttonStyle(.borderless)
-                            Stepper("Rounds   \(draft.rounds)",value:$draft.rounds,in:1...64)
-                            if draft.rounds > 1 {
-                                Stepper("Break between rounds · "+display(Double(draft.rest ?? 0)),value:Binding(get:{draft.rest ?? 0},set:{draft.rest = $0}),in:0...3600,step:5)
-                            }
-                            if draft.count > 1 {
-                                Toggle("Time budget",isOn:Binding(get:{ draft.budget == true },set:{ draft.budget = $0 })).tint(dialAccent)
-                                if draft.budget == true { Text("Tap Done early to divide spare time evenly among all remaining steps, including breaks.").font(.caption) }
-                            }
-                            Text("Total   "+display(draft.total)).monospacedDigit()
-                            if draft.count == 1 { Button("Simple countdown") { routine = false } }
-                        }
+                        if draft.count > 1 {
+                            Text("\(draft.rounds) rounds · "+display(draft.total)+" total").font(.subheadline)
                         }
                     }
                     Section {
                         TextField("Name (optional)",text:$draft.name)
-                        if !event {
-                            Button { finish(start:true) } label: {
-                                Label("Start timer",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44).bold()
-                            }.disabled(!valid)
+                        VStack(alignment:.leading) {
+                            Text("Sound").font(.subheadline.bold())
+                            ToneChoices(selection:sound)
                         }
                     }
                     Section {
-                        DisclosureGroup("Timer options") {
-
-                        HStack {
-                            ForEach(palette.indices,id:\.self) { i in
-                                Button { draft.tint = i } label: {
-                                    Circle().fill(palette[i]).frame(width:34,height:34).overlay {
-                                        if i == draft.tint { Image(systemName:"checkmark").foregroundStyle(i == 0 || scheme == .dark ? Color.black:Color.white) }
-                                    }.frame(maxWidth:.infinity)
-                                }.buttonStyle(.borderless).accessibilityLabel(["Calico turquoise","Graphite","Violet","Blue","Pink"][i])
+                        Button { finish(start:true) } label: {
+                            Label("Start timer",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:52)
+                        }.buttonStyle(SessionButtonStyle()).disabled(!valid).opacity(valid ? 1:0.5)
+                    }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    if exists {
+                        Button("Delete timer",role:.destructive) { deleting = true }
+                            .confirmationDialog("Delete timer?",isPresented:$deleting) {
+                                Button("Delete timer",role:.destructive) { store.reset(draft,delete:true); dismiss() }
                             }
-                        }
-
-                            if !event { Toggle("Count up after finishing",isOn:$draft.overtime).tint(dialAccent) }
-                        }
-                        DisclosureGroup("Sound & alerts") {
-                        Picker("Sound",selection:$draft.tone) {
-                            ForEach(Tone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                        }
-                        if draft.tone != .silent {
-                            if draft.soundFile != nil {
-                                Button("Remove custom sound") { draft.soundFile = nil }
-                            } else {
-                                Button("Choose custom sound…") { chooseAudio = true }
-                            }
-                        }
-                        Picker("Vibration while open",selection:Binding(get:{draft.buzz ?? "Off"},set:{draft.buzz = $0 == "Off" ? nil:$0})) {
-                            ForEach(["Off","Light","Strong","Double"],id:\.self) { Text($0) }
-                        }
-                        Toggle("Halfway reminder",isOn:$draft.halfway).tint(dialAccent)
-                        Toggle("Speak alerts while open",isOn:$draft.talk).tint(dialAccent)
-                        }
                     }
                 }
-                if !draft.stopwatch && store.data.sessions.contains(where:{ $0.id == draft.id }) {
-                    Button("Delete timer",role:.destructive) { deleting = true }
-                        .confirmationDialog("Delete timer?",isPresented:$deleting) {
-                            Button("Delete timer",role:.destructive) { store.reset(draft,delete:true); dismiss() }
-                        }
-                }
             }
-            .fileImporter(isPresented:$chooseAudio,allowedContentTypes:[.wav]) { result in
-                guard case .success(let source) = result else { return }
-                do { draft.soundFile = try AlertFiles.install(source) }
-                catch { audioError = true }
-            }
-            .alert("Choose a PCM WAV under 30 seconds and 8 MB.",isPresented:$audioError) { Button("OK") {} }
-            .navigationTitle(draft.stopwatch ? "Stopwatch":"Timer").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(draft.stopwatch ? "Stopwatch":exists ? "Edit timer":"New timer")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement:.confirmationAction) {
-                    Button(event ? "Start":"Save") { finish(start:false) }.disabled(!valid)
-                }
+                ToolbarItem(placement:.confirmationAction) { Button("Save") { finish(start:false) }.disabled(!valid) }
             }
         }
     }
@@ -179,7 +98,7 @@ struct DurationPart:View {
         VStack {
             Text(label).font(.caption).foregroundStyle(dim)
             TextField(label,value:value,format:.number.grouping(.never)).keyboardType(.numberPad)
-                .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
+                .font(.title2.weight(.semibold)).monospacedDigit().multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
         }
     }
 }
@@ -192,16 +111,20 @@ struct CounterEditor:View {
         NavigationStack {
             Form {
                 TextField("Name",text:$draft.name)
-                DisclosureGroup("Advanced · Step and goal") {
-                Stepper("Step   \(draft.step)",value:$draft.step,in:1...1000)
-                LabeledContent("Goal") { TextField("0",value:$draft.goal,format:.number).keyboardType(.numberPad).multilineTextAlignment(.trailing) }
-                Text("Set a goal of 0 for open-ended counting.").font(.footnote)
+                Stepper("Count by   \(draft.step)",value:$draft.step,in:1...1000)
+                LabeledContent("Goal (optional)") {
+                    TextField("None",text:Binding(get:{draft.goal == 0 ? "":String(draft.goal)},set:{ text in
+                        if text.isEmpty { draft.goal = 0 }
+                        else if let value = Int(text), (0...999999999).contains(value) { draft.goal = value }
+                    }))
+                        .keyboardType(.numberPad).multilineTextAlignment(.trailing)
                 }
             }.navigationTitle("Counter")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
                     Button("Save") {
+                        draft.name = draft.name.trimmingCharacters(in:.whitespacesAndNewlines)
                         if let i = store.data.counters.firstIndex(where:{$0.id == draft.id}) { store.data.counters[i] = draft }
                         else { store.data.counters.append(draft) }
                         store.persist(); dismiss()
@@ -219,7 +142,7 @@ struct History: View {
     var body: some View {
         NavigationStack {
             List {
-                Text("Automatic history is separate from Saved sessions. Clearing this list keeps your saved copies.").font(.footnote).foregroundStyle(dim)
+                Text("Save recent history is separate from Saved sessions. Clearing this list keeps your saved copies.").font(.footnote).foregroundStyle(dim)
                 if store.data.history.isEmpty { Text("Completed timers and reset stopwatches appear here when history is on.") }
                 ForEach(store.data.history.sorted { $0.date > $1.date }) { r in
                     VStack(alignment:.leading,spacing:8) {
@@ -238,19 +161,19 @@ struct History: View {
                         }
                     }
                 }
-            }.navigationTitle("History")
+            }.navigationTitle("History").safeAreaInset(edge:.bottom) { DeletionBar() }
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Clear",role:.destructive) { clear = true } }
                 ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } }
             }.confirmationDialog("Delete all history?",isPresented:$clear) {
-                Button("Delete history",role:.destructive) { store.data.history = []; store.persist() }
+                Button("Delete history",role:.destructive) { store.deleteRecords(history:Set(store.data.history.map(\.id))) }
             }
         }
     }
 }
 
 struct Preferences: View {
-    @AppStorage("clock.openingTab") private var openingTab = Page.clock.rawValue
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -258,12 +181,9 @@ struct Preferences: View {
             Form {
                 Section {
                     ClockAppearanceSettings().listRowInsets(EdgeInsets(top:10,leading:12,bottom:8,trailing:12))
-                    Toggle("24-hour clock",isOn:$store.data.use24).tint(dialAccent)
-                    OpeningTabPicker(choice:$openingTab)
-                    AdvancedClockSettings()
                 }
-                Section("Appearance") {
-                    Picker("Timer and stopwatch full screen",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
+                Section("Timers and stopwatch") {
+                    Picker("Full-screen style",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
                         ForEach(["Digital","Analog","Circular","Minimal"],id:\.self) { Text($0) }
                     }
                 }
@@ -273,25 +193,25 @@ struct Preferences: View {
                     store.data.showLive = enabled
                     store.persist()
                     store.syncActivities()
-                })).tint(dialAccent)
+                })).tint(colors.switchTint)
                 if store.data.showLive != false && !ActivityAuthorizationInfo().areActivitiesEnabled {
                     Button("Allow Live Activities in iPhone Settings") {
                         if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
-                } else {
-                    Text("Start a timer or stopwatch to show its name and controls on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
+                } else if store.data.showLive != false {
+                    Text("Active timers and stopwatches appear on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
                 }
                 } else {
                     Label("Live Activities need the full app build.",systemImage:"info.circle").font(.footnote)
                 }
                 Picker("Widget timer sound",selection:Binding(get:{store.data.quickTone ?? .chime},set:{store.data.quickTone = $0; store.persist()})) {
-                    ForEach(Tone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                    ForEach(Tone.allCases,id:\.self) { tone in Label { Text(tone.rawValue) } icon: { ToneArtwork(name:tone.rawValue) }.tag(tone) }
                 }
-                Toggle("Confirm before turning off repeats",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})).tint(dialAccent)
-                Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(dialAccent)
-                Toggle("Haptics",isOn:$store.data.haptics).tint(dialAccent)
-                Toggle("Automatic history",isOn:$store.data.remember).tint(dialAccent)
-                Button("Open iOS settings") {
+                Toggle("Confirm before disabling repeating alarms",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})).tint(colors.switchTint)
+                Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(colors.switchTint)
+                Toggle("Haptics",isOn:$store.data.haptics).tint(colors.switchTint)
+                Toggle("Automatic history",isOn:$store.data.remember).tint(colors.switchTint)
+                Button("Open iOS Settings") {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 }

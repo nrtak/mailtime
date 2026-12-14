@@ -34,13 +34,14 @@ extension Record {
 }
 
 struct SaveButton:View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @State private var saved = false
     let session:Session
     @Binding var sheet:Sheet?
     var body:some View {
-        HStack {
-            Button(saved ? "Saved" : "Save session",systemImage:saved ? "checkmark":"bookmark") {
+        HStack(spacing:0) {
+            Button {
                 let original = store.data.saved
                 store.data.keep(session.snapshot(at:Date()))
                 store.persist()
@@ -48,18 +49,26 @@ struct SaveButton:View {
                 store.syncSaved()
                 store.pulse()
                 saved = true
+            } label: {
+                Label(saved ? "Saved" : "Save session",systemImage:saved ? "checkmark":"bookmark")
+                    .frame(minWidth:128,minHeight:44).contentShape(Rectangle())
             }.disabled(saved)
-            Spacer()
+            Divider().frame(height:20)
             Button {
                 sheet = .save(session.snapshot(at:Date()))
-            } label: { Image(systemName:"square.and.pencil").frame(width:44,height:44) }.accessibilityLabel("Save with notes")
+            } label: {
+                Text("With notes").frame(minWidth:100,minHeight:44).contentShape(Rectangle())
+            }.accessibilityLabel("Save with notes")
         }.task(id:saved) {
             guard saved else { return }
             try? await Task.sleep(for:.seconds(2))
             if !Task.isCancelled { saved = false }
         }.id(session.id)
-        .padding(.horizontal,4)
-        .font(.subheadline.weight(.semibold)).foregroundStyle(sea).frame(minHeight:44)
+        .font(.subheadline.weight(.semibold)).foregroundStyle(colors.text)
+        .padding(.horizontal,6)
+        .background(milk,in:RoundedRectangle(cornerRadius:16))
+        .overlay(RoundedRectangle(cornerRadius:16).stroke(ruleColor))
+        .frame(maxWidth:.infinity)
     }
 }
 
@@ -105,6 +114,7 @@ struct SaveEditor:View {
 }
 
 struct SavedList:View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
     @State private var history = false
@@ -144,17 +154,14 @@ struct SavedList:View {
                 }
             }
             .searchable(text:$search,prompt:"Names, tags and notes")
+            .safeAreaInset(edge:.bottom) { DeletionBar() }
             .navigationTitle("Saved sessions")
             .sheet(isPresented:$history) { History() }
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("History") { history = true } } }
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Delete saved session?",isPresented:Binding(get:{deletion != nil},set:{ if !$0 {deletion = nil} }),presenting:deletion) { item in
                 Button("Delete "+item.name,role:.destructive) {
-                    if store.data.syncFolder != nil {
-                        store.data.removedRecords = (store.data.removedRecords ?? []).union([item.id])
-                    }
-                    store.data.saved?.removeAll { $0.id == item.id }
-                    store.persist(); store.syncSaved()
+                    store.deleteRecords(saved:[item.id])
                 }
             }
         }
@@ -163,6 +170,7 @@ struct SavedList:View {
 
 
 struct Insights:View {
+    @Environment(\.calicoColors) private var colors
     let records:[Record]
     @State private var filter = false
     @State private var date = Date()
@@ -183,7 +191,7 @@ struct Insights:View {
                     Text("All matches").tag("")
                     ForEach(Set(records.map(\.name)).sorted(),id:\.self) { Text($0).tag($0) }
                 }
-                Toggle("Choose a day",isOn:$filter).tint(dialAccent)
+                Toggle("Choose a day",isOn:$filter).tint(colors.switchTint)
                 if filter { DatePicker("Day",selection:$date,displayedComponents:.date).datePickerStyle(.graphical) }
             }
             if let best = items.map(\.duration).min() {
@@ -191,7 +199,7 @@ struct Insights:View {
                     LabeledContent("Fastest",value:display(best,fractions:true))
                     LabeledContent("Average",value:display(items.reduce(0){$0+$1.duration}/Double(items.count),fractions:true))
                     Chart(Array(items.prefix(20).reversed())) { r in
-                        BarMark(x:.value("Session",r.id.uuidString),y:.value("Seconds",r.duration)).foregroundStyle(sea)
+                        BarMark(x:.value("Session",r.id.uuidString),y:.value("Seconds",r.duration)).foregroundStyle(colors.text)
                             .accessibilityLabel(r.name+" "+r.date.formatted())
                     }.chartXAxis(.hidden).frame(height:135)
                     Text("Most recent 20 · seconds · newest on right").font(.caption)
@@ -385,6 +393,121 @@ extension Store {
                 persist()
                 syncStatus = storageError ? "Could not save locally.":"Synced "+Date().formatted()
             } catch { syncStatus = "Sync incomplete. Check folder access and try again." }
+        }
+    }
+}
+
+struct RecentSessions:View {
+    @Environment(\.calicoColors) private var colors
+    @EnvironmentObject var store:Store
+    let tab:Page
+    @State private var editing:UUID?
+    @State private var name = ""
+    @State private var showAll = false
+    private var rows:[Record] {
+        var seen = Set<UUID>()
+        return (store.data.history + (store.data.saved ?? [])).filter { item in
+            guard seen.insert(item.id).inserted else { return false }
+            switch item.action {
+            case "Counter": return tab == .count
+            case "Stopwatch": return tab == .watch
+            default: return tab == .timers
+            }
+        }.sorted { $0.date > $1.date }
+    }
+    private var trimmed:String { name.trimmingCharacters(in:.whitespacesAndNewlines) }
+    private func rename(_ id:UUID) {
+        guard !trimmed.isEmpty else { return }
+        if let i = store.data.history.firstIndex(where:{$0.id == id}) {
+            store.data.history[i].name = trimmed
+        } else if let i = store.data.saved?.firstIndex(where:{$0.id == id}) {
+            store.data.saved?[i].name = trimmed
+        }
+        store.persist()
+        editing = nil
+    }
+    @State private var pending:Set<UUID> = []
+    @State private var clearing = false
+    @State private var confirming = false
+    private func requestDeletion(_ ids:Set<UUID>,all:Bool = false) {
+        pending = ids
+        clearing = all
+        confirming = true
+    }
+    private var prompt:String {
+        let saved = (store.data.saved ?? []).filter { pending.contains($0.id) }.count
+        let base = clearing ? "Clear all \(pending.count) entries in \(tab.rawValue)?":"Delete this history entry?"
+        return saved == 0 ? base : base+" This includes \(saved) saved \(saved == 1 ? "session":"sessions")."
+    }
+    private func deletePending() {
+        store.deleteRecords(history:pending,saved:pending)
+        if let id = editing, pending.contains(id) { editing = nil }
+        if rows.count <= 3 { showAll = false }
+        pending.removeAll()
+    }
+    private func entry(_ row:Record) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack(alignment:.firstTextBaseline,spacing:9) {
+                Text(row.name).font(.body.weight(.semibold)).lineLimit(2)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                Text(row.countValue.map { String($0) } ?? display(row.duration,fractions:tab == .watch))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
+            }
+            if let note = row.notes?.trimmingCharacters(in:.whitespacesAndNewlines), !note.isEmpty {
+                Text(note).font(.subheadline).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            }
+            HStack(spacing:8) {
+                Text(row.date.formatted(date:.abbreviated,time:.omitted)+" · "+clockText(row.date,.current,store.data.use24))
+                    .font(.caption).foregroundStyle(dim).frame(maxWidth:.infinity,alignment:.leading)
+                Button("Rename") { name = row.name; editing = row.id }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).frame(minHeight:44)
+                    .accessibilityLabel("Rename "+row.name)
+                Button(role:.destructive) { requestDeletion([row.id]) } label: {
+                    Image(systemName:"trash").frame(width:44,height:44)
+                }.accessibilityLabel("Delete "+row.name)
+            }
+        }.padding(.top,6)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance:25).onEnded { gesture in
+            let d = gesture.translation
+            if d.width < -55 && -d.width > abs(d.height)*1.5 { requestDeletion([row.id]) }
+        })
+    }
+    var body:some View {
+        let recent = rows
+        if !recent.isEmpty {
+            VStack(alignment:.leading,spacing:6) {
+                HStack {
+                    Text("Recent history").font(.headline)
+                    Spacer()
+                    if !recent.isEmpty {
+                        Button("Clear",role:.destructive) {
+                            requestDeletion(Set(recent.map(\.id)),all:true)
+                        }.frame(minWidth:44,minHeight:44).accessibilityLabel("Clear "+tab.rawValue+" history")
+                    }
+                }
+                ForEach(Array(recent.prefix(showAll ? recent.count:3))) { row in
+                    Divider()
+                    entry(row)
+                    if editing == row.id {
+                        HStack {
+                            TextField("Session name",text:$name).textFieldStyle(.roundedBorder)
+                                .onSubmit { rename(row.id) }
+                            Button("Cancel") { editing = nil }.frame(minHeight:44)
+                            Button("Save") { rename(row.id) }.disabled(trimmed.isEmpty).frame(minHeight:44)
+                        }.tint(colors.text)
+                    }
+                }
+                if recent.count > 3 {
+                    Button(showAll ? "Show less":"See all") { showAll.toggle() }.foregroundStyle(colors.text).frame(minHeight:44)
+                }
+            }.padding(.top,18).frame(maxWidth:.infinity,alignment:.leading)
+                .overlay(alignment:.top) { Rectangle().fill(ruleColor).frame(height:2) }
+                .padding(.top,20)
+                .alert(prompt,isPresented:$confirming) {
+                    Button(clearing ? "Clear history":"Delete",role:.destructive) { deletePending() }
+                    Button("Cancel",role:.cancel) { pending.removeAll() }
+                }
         }
     }
 }

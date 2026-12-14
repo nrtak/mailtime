@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct Watches: View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store: Store
     @Binding var sheet: Sheet?
     @State private var label = ""
@@ -8,11 +9,6 @@ struct Watches: View {
     var body:some View {
         VStack(spacing:18) {
         if let s = store.data.sessions.first(where:{ $0.stopwatch }) {
-            if !s.splits.isEmpty {
-                ShareLink(item:report(s.name,s.splits)) {
-                    Text("Share laps").frame(minHeight:44)
-                }
-            }
             let fastest = s.best
             TimelineView(.animation(minimumInterval:1.0/30,paused:!s.active)) { tick in
                 let elapsed = s.elapsed(tick.date)
@@ -21,9 +17,9 @@ struct Watches: View {
                     Dial(seconds:lap,best:fastest)
                     VStack(spacing:9) {
                         Text(s.active ? "LAP \(s.splits.count+1)" : s.started ? "PAUSED" : "READY")
-                            .font(.caption.bold()).tracking(2).foregroundStyle(sea)
+                            .font(.caption.bold()).tracking(2).foregroundStyle(colors.text)
                         let value = display(elapsed,fractions:true)
-                        Text("\(String(value.dropLast(3)))\(Text(String(value.suffix(3))).foregroundColor(sea))")
+                        Text("\(String(value.dropLast(3)))\(Text(String(value.suffix(3))).foregroundColor(colors.text))")
                             .digits(52).frame(maxWidth:236)
                         if let best = fastest {
                             Text("Lap "+display(lap,fractions:true)).digits(17).foregroundStyle(lap > best ? ink:dim)
@@ -38,12 +34,13 @@ struct Watches: View {
                 if s.active {
                     Action("Lap","flag.fill") { store.change(s) { $0.lap(Date()) } }
                 } else if s.started { Action("Reset","arrow.counterclockwise") { store.reset(s) } }
-                Action(s.active ? "Pause":s.started ? "Resume":"Start",s.active ? "pause.fill":"play.fill",actionFill) {
+                Action(s.active ? "Pause":s.started ? "Resume":"Start",s.active ? "pause.fill":"play.fill",primary:true) {
                     store.change(s) { $0.toggle(Date()) }
                 }
             }
+            if s.started { SaveButton(session:s,sheet:$sheet).id(s.id) }
             if s.splits.count > 1 || store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true {
-                DisclosureGroup("Advanced · Lap analysis") {
+                DisclosureGroup("Lap summary") {
                     if s.splits.count > 1 {
                         let times = s.splits.map(\.duration)
                         let average = times.reduce(0,+)/Double(times.count)
@@ -52,17 +49,19 @@ struct Watches: View {
                         LabeledContent("Slowest",value:display(times.max() ?? 0,fractions:true))
                     }
                     if store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true { GhostPanel(session:s) }
-                }.tint(sea).monospacedDigit()
-            }
-            if s.started { SaveButton(session:s,sheet:$sheet).id(s.id) }
-            HStack {
-                if !s.splits.isEmpty { Text("Laps").font(.title3.bold()) }
-                if let best = fastest {
-                    Label(display(best,fractions:true),systemImage:"medal.fill").font(.caption.bold()).monospacedDigit().foregroundStyle(sea)
-                }
-                Spacer()
+                }.tint(colors.text).monospacedDigit()
             }
             if !s.splits.isEmpty {
+                HStack {
+                    Text("Laps").font(.title3.bold())
+                    if let best = fastest {
+                        Text("Best "+display(best,fractions:true)).font(.caption.bold()).monospacedDigit().foregroundStyle(colors.text)
+                    }
+                    Spacer()
+                    ShareLink(item:report(s.name,s.splits)) {
+                        Text("Share").frame(minWidth:44,minHeight:44)
+                    }.accessibilityLabel("Share laps")
+                }
                 let best = s.best
                 let slow = s.splits.map(\.duration).max()
                 HStack { Text("LAP"); Spacer(); Text("LAP TIME"); Text("TOTAL").frame(width:108,alignment:.trailing) }.font(.caption.bold()).foregroundStyle(dim)
@@ -75,7 +74,7 @@ struct Watches: View {
                                 Text(split.label.isEmpty ? String(format:"%02d",i+1):split.label).lineLimit(1)
                                 Spacer()
                                 Text(display(split.duration,fractions:true)).digits(18)
-                                    .foregroundStyle(split.duration == best ? sea:split.duration == slow ? dim:ink)
+                                    .foregroundStyle(split.duration == best ? colors.text:split.duration == slow ? dim:ink)
                                 Text(display(split.stamp,fractions:true)).digits(17).foregroundStyle(dim).frame(width:108,alignment:.trailing)
                             }.frame(minHeight:40).contentShape(Rectangle())
                         }
@@ -107,6 +106,7 @@ func report(_ name:String,_ splits:[Split]) -> String {
 
 
 struct GhostPanel:View {
+    @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     let session:Session
     var body:some View {
@@ -124,7 +124,7 @@ struct GhostPanel:View {
             } label: { Label(match?.name ?? "Ghost stopwatch",systemImage:"figure.run").lineLimit(1) }
             Spacer()
 
-        }.foregroundStyle(sea)
+        }.foregroundStyle(colors.text)
         if let r = match {
             TimelineView(.periodic(from:.now,by:0.1)) { tick in
                 let index = session.splits.count

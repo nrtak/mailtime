@@ -389,6 +389,20 @@ struct AlarmEditor:View {
             draft.minute = Calendar.current.component(.minute,from:value)
         })
     }
+    private func weekdayButton(_ i:Int) -> some View {
+        let selected = draft.weekdays.contains(i)
+        let foreground:Color = selected ? colors.label:ink
+        let background:Color = selected ? colors.button:milk
+        return Button {
+            if selected { draft.weekdays.remove(i) } else { draft.weekdays.insert(i) }
+        } label: {
+            Text(Wake.labels[i]).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.68)
+                .foregroundStyle(foreground)
+                .frame(maxWidth:.infinity,minHeight:40)
+                .background(background,in:RoundedRectangle(cornerRadius:10))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
+    }
     var body:some View {
         NavigationStack {
             Form {
@@ -405,18 +419,7 @@ struct AlarmEditor:View {
                             Text(draft.summary).font(.caption).foregroundStyle(dim)
                         }
                         HStack(spacing:3) {
-                            ForEach(Wake.labels.indices,id:.self) { i in
-                                let on = draft.weekdays.contains(i)
-                                Button {
-                                    if on { draft.weekdays.remove(i) } else { draft.weekdays.insert(i) }
-                                } label: {
-                                    Text(Wake.labels[i]).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.68)
-                                        .foregroundStyle(on ? colors.label:ink)
-                                        .frame(maxWidth:.infinity,minHeight:40)
-                                        .background(on ? colors.button:milk,in:RoundedRectangle(cornerRadius:10))
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected:[])
-                            }
+                            ForEach(Wake.labels.indices,id:\.self) { i in weekdayButton(i) }
                         }
                         HStack {
                             Button("Once") { draft.weekdays = [] }

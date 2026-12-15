@@ -38,7 +38,7 @@ extension Ledger {
 
 
 var heroSurface:Color { Look.adaptive(0x302E2B,0x272827) }
-var milk:Color { Look.adaptive(0xF8F7F5,0x202121) }
+var milk:Color { Look.adaptive(0xF6F8FA,0x1D2227) }
 var paper:Color { Look.adaptive(0xFFFFFF,0x101111) }
 var ink:Color { Look.adaptive(0x2A2826,0xFAFAF9) }
 var dim:Color { Look.adaptive(0x635F5B,0xC7C5C2) }
@@ -137,7 +137,7 @@ extension View {
     }
     func panel(vertical:CGFloat = 17) -> some View {
         padding(.horizontal,17).padding(.vertical,vertical).background(milk,in:RoundedRectangle(cornerRadius:24))
-            .overlay(RoundedRectangle(cornerRadius:24).stroke(ruleColor))
+            .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(ruleColor))
     }
     func digits(_ size: CGFloat, minimum:CGFloat = 0.45) -> some View {
         font(.system(size:size,weight:.medium,design:.rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(minimum)

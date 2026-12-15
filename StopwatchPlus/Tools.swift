@@ -448,15 +448,10 @@ private struct DesignerFace: View {
                         startPoint:CGPoint(x:x,y:y),endPoint:CGPoint(x:endX,y:endY))
     }
     private var rim:GraphicsContext.Shading {
-        let colors = night ? [0x858A8B,0x33393B,0x646D6D,0x232728,0x7C8384] :
-                             [0xB0B6B6,0xF4F5F2,0xA3A9A9,0xE1E0DA,0x929998]
-        return gradient(colors,40,32,256,265)
-    }
-    private var bezel:GraphicsContext.Shading {
-        gradient(night ? [0x171B1B,0x3A4142] : [0xB8BEBD,0xFFFFFF],0,0,0,300)
+        gradient(night ? [0x65717B,0x343D46,0x535E68] : [0xC3CED7,0xE4EAF0,0xB9C5CF],40,32,256,265)
     }
     private var surface:GraphicsContext.Shading {
-        gradient(night ? [0x282E2F,0x131819] : [0xFFFFFF,0xF4F4EF],95,10,190,284)
+        gradient(night ? [0x242C33,0x13181D] : [0xFFFFFF,0xF6F9FC],95,10,190,284)
     }
     private func box(_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat,_ r:CGFloat) -> Path {
         Path(roundedRect:CGRect(x:x,y:y,width:w,height:h),cornerRadius:r)
@@ -498,51 +493,41 @@ private struct DesignerFace: View {
         var base = ctx
         base.translateBy(x:-150,y:-150)
         base.fill(disk(150,150,149),with:rim)
-        base.fill(disk(150,150,146.5),with:bezel)
-        base.fill(disk(150,150,144),with:surface)
-        let minor = Look.rgb(night ? 0xA5AEAE:0x747E7C)
+        base.fill(disk(150,150,147),with:surface)
+        let minor = Look.rgb(night ? 0xAAB6C0:0x87939E)
         for i in 0..<60 {
             let angle = Double(i) * .pi / 30
             var tick = ctx
             tick.rotate(by:.radians(angle))
             if i == 0 {
                 for x:CGFloat in [-3.6,3.6] {
-                    tick.fill(box(x-2.2,-138,4.4,13,1.2),with:.color(accent))
+                    tick.fill(box(x-2,-138,4,12,2),with:.color(accent))
                 }
             } else if i%5 == 0 {
-                let w:CGFloat = i%15 == 0 ? 5.3:4
-                tick.fill(box(-w/2,-138,w,i%15 == 0 ? 13:10,1),with:.color(ink))
+                let w:CGFloat = i%15 == 0 ? 4.5:3.5
+                tick.fill(box(-w/2,-138,w,i%15 == 0 ? 12:10,w/2),with:.color(ink))
             } else {
                 tick.fill(box(-0.82,-138,1.64,5.4,0.82),with:.color(minor))
             }
             if i%5 == 0 {
                 let x = CGFloat(sin(angle)*105), y = CGFloat(-cos(angle)*105)
-                caption(ctx,String(i == 0 ? 12:i/5),x,y,i%15 == 0 ? 27:23,ink,40)
+                caption(ctx,String(i == 0 ? 12:i/5),x,y,i%15 == 0 ? 25:23,ink,40,.semibold)
             }
         }
-        drawHand(ctx,hour,68,14)
-        drawHand(ctx,minute,88,9.5)
-        ctx.fill(disk(0,0,9),with:.color(ink))
+        drawHand(ctx,hour,66,10.5)
+        drawHand(ctx,minute,87,6.5)
+        ctx.fill(disk(0,0,8),with:.color(ink))
         var needle = ctx
         needle.rotate(by:.degrees(Double(seconds)*6))
-        needle.fill(box(-1.15,-133,2.3,166,1.15),with:.color(accent))
-        needle.fill(disk(0,29,4.4),with:.color(accent))
-        needle.fill(disk(0,0,6),with:.color(accent))
-        needle.fill(disk(0,0,2.8),with:.color(ink))
+        needle.fill(box(-1,-132,2,159,1),with:.color(accent))
+        needle.fill(disk(0,27,3.5),with:.color(accent))
+        needle.fill(disk(0,0,5),with:.color(accent))
+        needle.fill(disk(0,0,2.3),with:.color(ink))
     }
     private func drawHand(_ ctx:GraphicsContext,_ t:CGFloat,_ length:CGFloat,_ w:CGFloat) {
         var hand = ctx
         hand.rotate(by:.degrees(Double(t)*6))
-        var p = Path()
-        p.move(to:CGPoint(x:0,y:-length))
-        p.addLine(to:CGPoint(x:w*0.37,y:4-length))
-        p.addLine(to:CGPoint(x:w/2,y:-19))
-        p.addLine(to:CGPoint(x:w*0.36,y:4))
-        p.addLine(to:CGPoint(x:-w*0.36,y:4))
-        p.addLine(to:CGPoint(x:-w/2,y:-19))
-        p.addLine(to:CGPoint(x:-w*0.37,y:4-length))
-        p.closeSubpath()
-        hand.fill(p,with:.color(ink))
+        hand.fill(box(-w/2,-length,w,length+w/2,w/2),with:.color(ink))
     }
 
     private func drawDigital(_ ctx:GraphicsContext,h:Int,m:Int,s:Int) {
@@ -799,13 +784,44 @@ struct Clocks: View {
     @EnvironmentObject var store:Store
     @State var offset = 0.0
 
+    private func comparisonBar(_ now:Date, reference:Date) -> some View {
+        VStack(alignment:.leading,spacing:0) {
+            Text("Compare time zones").font(.subheadline.weight(.semibold))
+            HStack(spacing:10) {
+                VStack(alignment:.leading,spacing:2) {
+                    let sameDay = Calendar.current.isDate(now,inSameDayAs:reference)
+                    let heading = sameDay ? (offset == 0 ? "Your time":"Today") : (now < reference ? "Yesterday":"Tomorrow")
+                    Text(heading).font(.caption).foregroundStyle(offset == 0 ? dim:colors.text)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Text(clockText(now,.current,store.data.use24))
+                        .font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                }.frame(width:87,alignment:.leading)
+                Slider(value:$offset,in:-12...12,step:0.5)
+                    .tint(colors.sliderTint).accessibilityLabel("Your comparison time")
+                    .accessibilityValue(clockText(now,.current,store.data.use24))
+                Group {
+                    if offset == 0 {
+                        Text("Now").foregroundStyle(dim).accessibilityLabel("Showing current times")
+                    } else {
+                        Button("Now") { offset = 0 }.foregroundStyle(colors.text)
+                            .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                            .accessibilityLabel("Return to current times")
+                    }
+                }.font(.subheadline.bold()).frame(minWidth:44,minHeight:44)
+            }.padding(.bottom,5)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.horizontal,16).padding(.top,9)
+            .background(colors.highlight(0.10).opacity(0.72),in:RoundedRectangle(cornerRadius:20,style:.continuous))
+    }
+
     var body:some View {
         TimelineView(.periodic(from:.now,by:1)) { tick in
             let now = tick.date.addingTimeInterval(offset*3600)
             let cityCount = min(store.data.cities.count,3)
             let budget:CGFloat = availableHeight < 600 ? 186:252
             // Reserve the same space when switching faces so the city rows stay in place.
-            let faceHeight = cityCount == 0 ? 326 : max(154,min(326,availableHeight-budget-CGFloat(cityCount)*56))
+            let minimumFaceHeight:CGFloat = availableHeight < 520 ? 142:154
+            let faceHeight = cityCount == 0 ? 326 : max(minimumFaceHeight,min(326,availableHeight-budget-CGFloat(cityCount)*56))
             VStack(spacing:16) {
                 ClockFaceView(date:tick.date)
                     .frame(maxWidth:326)
@@ -820,61 +836,44 @@ struct Clocks: View {
                         Button("Bedside mode") { store.expanded = DisplayTarget(session:nil,bedside:true) }
                     }
                 if !store.data.cities.isEmpty {
-                    VStack(alignment:.leading,spacing:0) {
+                    VStack(spacing:6) {
+                        comparisonBar(now,reference:tick.date)
                         VStack(alignment:.leading,spacing:0) {
-                            Text("Compare time zones").font(.subheadline.weight(.semibold))
-                            HStack(spacing:10) {
-                                VStack(alignment:.leading,spacing:2) {
-                                    let sameDay = Calendar.current.isDate(now,inSameDayAs:tick.date)
-                                    let heading = sameDay ? (offset == 0 ? "Your time":"Today") : (now < tick.date ? "Yesterday":"Tomorrow")
-                                    Text(heading).font(.caption).foregroundStyle(offset == 0 ? dim:colors.text)
-                                        .lineLimit(1).minimumScaleFactor(0.8)
-                                    Text(clockText(now,.current,store.data.use24))
-                                        .font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                                }.frame(width:87,alignment:.leading)
-                                Slider(value:$offset,in:-12...12,step:0.5)
-                                    .tint(colors.sliderTint).accessibilityLabel("Your comparison time")
-                                    .accessibilityValue(clockText(now,.current,store.data.use24))
-                                Group {
-                                    if offset == 0 {
-                                        Text("Now").foregroundStyle(dim).accessibilityLabel("Showing current times")
-                                    } else {
-                                        Button("Now") { offset = 0 }.foregroundStyle(colors.text)
-                                            .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-                                            .accessibilityLabel("Return to current times")
-                                    }
-                                }.font(.subheadline.bold()).frame(minWidth:44,minHeight:44)
-                            }.padding(.bottom,2)
-                        }.frame(maxWidth:.infinity,alignment:.leading)
-                            .padding(.horizontal,16).padding(.top,7)
-                        .background(colors.highlight(0.10))
-                        ForEach(store.data.cities,id:\.self) { id in
-                            if let zone = TimeZone(identifier:id) {
-                                let components = Calendar.current.dateComponents(in:zone,from:now)
-                                Divider()
-                                HStack {
-                                    VStack(alignment:.leading,spacing:2) {
-                                        Text(cityName(id)).font(.headline).fixedSize(horizontal:false,vertical:true)
-                                        Text(cityDay(now,zone,relativeTo:tick.date)).font(.caption).foregroundStyle(dim)
-                                    }
-                                    Spacer()
-                                    Image(systemName:(6..<18).contains(components.hour ?? 0) ? "sun.max.fill":"moon.fill").foregroundStyle(colors.text)
-                                    Text(clockText(now,zone,store.data.use24)).digits(22).layoutPriority(1)
-                                }.padding(.horizontal,16).padding(.vertical,availableHeight < 520 ? 5:8).contentShape(Rectangle()).contextMenu {
-                                    Button("Remove",role:.destructive) {
-                                        guard let index = store.data.cities.firstIndex(of:id) else { return }
-                                        store.rememberDeletion("City removed",.city(id,index))
-                                        store.data.cities.remove(at:index)
-                                        if store.data.cities.isEmpty { offset = 0 }
-                                        store.persist()
-                                    }
-                                }.movableCard(.clock,id)
+                            ForEach(store.data.cities,id:\.self) { id in
+                                if let zone = TimeZone(identifier:id) {
+                                    let components = Calendar.current.dateComponents(in:zone,from:now)
+                                    if id != store.data.cities.first { Divider().padding(.horizontal,16) }
+                                    HStack(spacing:6) {
+                                        VStack(alignment:.leading,spacing:2) {
+                                            Text(cityName(id)).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                                            Text(cityDay(now,zone,relativeTo:tick.date)).font(.caption).foregroundStyle(dim)
+                                        }
+                                        Spacer(minLength:0)
+                                        let daytime = (6..<18).contains(components.hour ?? 0)
+                                        Image(systemName:daytime ? "sun.max.fill":"moon.fill")
+                                            .font(.subheadline).foregroundStyle(colors.text).frame(width:20)
+                                            .accessibilityHidden(true)
+                                        // Reserve two hour digits so the icons stay aligned across noon and midnight.
+                                        ZStack(alignment:.trailing) {
+                                            Text(store.data.use24 ? "00:00":"00:00 AM").hidden().accessibilityHidden(true)
+                                            Text(clockText(now,zone,store.data.use24))
+                                        }.digits(21).layoutPriority(1)
+                                    }.padding(.horizontal,16).padding(.vertical,availableHeight < 520 ? 5:8).contentShape(Rectangle()).contextMenu {
+                                        Button("Remove",role:.destructive) {
+                                            guard let index = store.data.cities.firstIndex(of:id) else { return }
+                                            store.rememberDeletion("City removed",.city(id,index))
+                                            store.data.cities.remove(at:index)
+                                            if store.data.cities.isEmpty { offset = 0 }
+                                            store.persist()
+                                        }
+                                    }.movableCard(.clock,id)
+                                }
                             }
-                        }
-                    }.padding(.bottom,2)
-                        .clipShape(RoundedRectangle(cornerRadius:24))
-                        .background(milk,in:RoundedRectangle(cornerRadius:24))
-                        .overlay(RoundedRectangle(cornerRadius:24).stroke(ruleColor))
+                        }.padding(.bottom,2)
+                            .clipShape(RoundedRectangle(cornerRadius:24))
+                            .background(paper,in:RoundedRectangle(cornerRadius:24))
+                            .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(ruleColor))
+                    }
                 } else {
                     EmptyToolList(symbol:"globe",title:"Compare time zones",hint:"Tap Add city to see the time somewhere else.")
                 }

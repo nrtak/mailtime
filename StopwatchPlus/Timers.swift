@@ -122,7 +122,7 @@ private struct TimerRow:View {
     }
     private var titleButton:some View {
         Button {
-            if draft != .name { name = timer.name }
+            name = timer.name
             field = .name
         } label: {
             Text(timer.name).font(.headline).lineLimit(2).minimumScaleFactor(0.85)
@@ -133,11 +133,13 @@ private struct TimerRow:View {
     private var soundButton:some View {
         Button { field = field == .sound ? nil:.sound } label: {
             HStack(spacing:5) {
+                Image(systemName:timer.tone == .silent ? "speaker.slash":"speaker.wave.2")
+                    .font(.caption.weight(.semibold)).accessibilityHidden(true)
                 Text(sound).font(.footnote.weight(.medium)).lineLimit(1)
                 Image(systemName:field == .sound ? "chevron.up":"chevron.down")
-                    .font(.caption2.weight(.semibold)).accessibilityHidden(true)
-            }.foregroundStyle(field == .sound ? colors.text:dim)
-                .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                    .font(.system(size:9,weight:.bold)).accessibilityHidden(true)
+            }.foregroundStyle(colors.text)
+                .frame(minWidth:90,minHeight:44).contentShape(Rectangle())
         }.fixedSize(horizontal:true,vertical:false)
             .accessibilityLabel("Timer sound for "+timer.name)
             .accessibilityValue(sound + (field == .sound ? ", expanded":", collapsed"))
@@ -175,6 +177,40 @@ private struct TimerRow:View {
             store.reset(timer)
         }.foregroundStyle(colors.text).frame(minWidth:52,minHeight:44)
     }
+    @ViewBuilder private func durationButton(_ value:Double, overtime:Bool) -> some View {
+        let time = Text((overtime ? "+":"")+display(value)).digits(37,minimum:0.32)
+            .foregroundStyle(timer.active ? colors.text:ink)
+            .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+        if timer.started || field == .name { time }
+        else {
+            Button {
+                steps = timer.steps
+                field = .duration
+            } label: { time }
+                .accessibilityHint("Edit duration")
+        }
+    }
+    @ViewBuilder private func primaryAction(_ title:String, waiting:Bool, done:Bool) -> some View {
+        if waiting || (timer.deadline != nil && !done) {
+            Button("Cancel") { store.reset(timer) }.frame(minHeight:44)
+        } else {
+            Button {
+                if field == .name { saveName() }
+                field = nil
+                if done { store.reset(timer,restart:!timer.dismissOnFinish) }
+                else { store.change(timer) { $0.toggle(Date()) } }
+            } label: {
+                HStack(spacing:6) {
+                    if title != "Dismiss" {
+                        Image(systemName:title == "Pause" ? "pause.fill":"play.fill")
+                            .font(.caption.bold()).accessibilityHidden(true)
+                    }
+                    Text(title).lineLimit(1)
+                }.padding(.horizontal,13).frame(minWidth:90,minHeight:44).fixedSize(horizontal:true,vertical:false)
+            }.buttonStyle(SessionButtonStyle(radius:14))
+                .disabled(field == .name && trimmed.isEmpty)
+        }
+    }
     private func controls(_ now:Date) -> some View {
         let pos = timer.position(now)
         let done = timer.done(now) || pos.index >= timer.count
@@ -182,49 +218,34 @@ private struct TimerRow:View {
         let overtime = done && timer.overtime
         let value = overtime ? floor(timer.elapsed(now)-timer.total) : (timer.started ? pos.left:timer.total)
         let title = done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
-        let layout = typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment:.leading,spacing:8))
-            : AnyLayout(HStackLayout(spacing:8))
         return VStack(alignment:.leading,spacing:4) {
-            layout {
-                VStack(alignment:.leading,spacing:0) {
+            if typeSize >= .xxLarge {
+                if field != .name { titleButton }
+                durationButton(value,overtime:overtime)
+                ViewThatFits(in:.horizontal) {
+                    HStack {
+                        if field != .name { soundButton }
+                        Spacer(minLength:12)
+                        primaryAction(title,waiting:waiting,done:done)
+                    }
+                    VStack(alignment:.leading,spacing:4) {
+                        if field != .name { soundButton }
+                        primaryAction(title,waiting:waiting,done:done)
+                    }
+                }
+            } else {
+                Grid(alignment:.leading,horizontalSpacing:12,verticalSpacing:0) {
                     if field != .name {
-                        HStack(spacing:10) {
+                        GridRow {
                             titleButton
-                            Divider().frame(height:14)
                             soundButton
                         }
                     }
-                    let time = Text((overtime ? "+":"")+display(value)).digits(37,minimum:0.32)
-                        .foregroundStyle(timer.active ? colors.text:ink)
-                        .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
-                    if timer.started || field == .name { time }
-                    else {
-                        Button {
-                            if draft != .duration { steps = timer.steps }
-                            field = .duration
-                        } label: { time }
-                            .accessibilityHint("Edit duration")
+                    GridRow {
+                        durationButton(value,overtime:overtime)
+                        primaryAction(title,waiting:waiting,done:done)
+                            .gridColumnAlignment(.center)
                     }
-                }
-                if waiting || (timer.deadline != nil && !done) {
-                    Button("Cancel") { store.reset(timer) }.frame(minHeight:44)
-                } else {
-                    Button {
-                        if field == .name { saveName() }
-                        field = nil
-                        if done { store.reset(timer,restart:!timer.dismissOnFinish) }
-                        else { store.change(timer) { $0.toggle(Date()) } }
-                    } label: {
-                        HStack(spacing:6) {
-                            if title != "Dismiss" {
-                                Image(systemName:title == "Pause" ? "pause.fill":"play.fill")
-                                    .font(.caption.bold()).accessibilityHidden(true)
-                            }
-                            Text(title).lineLimit(1)
-                        }.padding(.horizontal,13).frame(minWidth:90,minHeight:44).fixedSize(horizontal:true,vertical:false)
-                    }.buttonStyle(SessionButtonStyle(radius:14))
-                        .disabled(field == .name && trimmed.isEmpty)
                 }
             }
             if timer.started && !done && !waiting {
@@ -282,7 +303,7 @@ private struct TimerRow:View {
                 }),columns:typeSize >= .xxLarge ? 2:nil)
             }
         }.font(.subheadline.weight(.semibold)).buttonStyle(.plain).tint(colors.text)
-            .padding(.bottom,field == .name || field == .duration ? 0:6)
+            .padding(.bottom,field == .name || field == .duration ? 0:7)
             .panel(vertical:field == .name || field == .duration ? 12:(availableHeight < 650 ? 3:6))
             .onDisappear { if field == .sound { field = nil } }
             .onChange(of:timer.started) { _,started in if started && draft == .duration { field = nil } }

@@ -2,6 +2,34 @@ import XCTest
 @testable import StopwatchPlus
 
 final class EngineTests:XCTestCase {
+    func testTimeConfirmationAcrossMidnightAndNoon() throws {
+        var cal = Calendar(identifier:.gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT:0))
+        let now = try XCTUnwrap(cal.date(from:DateComponents(year:2026,month:12,day:14,hour:23,minute:50,second:34)))
+        var timer = Session("Focus",[Phase("Focus",1500)])
+        timer.toggle(now)
+        let end = try XCTUnwrap(timer.finishTime(at:now))
+        let notice = RingConfirmation(source:timer.id,page:.timers,date:end,title:"Timer ends")
+        XCTAssertEqual(notice.message(at:now,use24:false,calendar:cal),"Timer ends tomorrow at 12:15:34 AM")
+        XCTAssertEqual(notice.message(at:now,use24:true,calendar:cal),"Timer ends tomorrow at 00:15:34")
+        let midnight = cal.startOfDay(for:end)
+        let alarm = RingConfirmation(source:UUID(),page:.alarms,date:midnight,title:"Alarm rings")
+        XCTAssertEqual(alarm.message(at:now,use24:false,calendar:cal),"Alarm rings tomorrow at 12:00 AM")
+        let noon = RingConfirmation(source:UUID(),page:.alarms,date:midnight.addingTimeInterval(43200),title:"Alarm rings")
+        XCTAssertEqual(noon.message(at:midnight,use24:false,calendar:cal),"Alarm rings today at 12:00 PM")
+    }
+
+    func testSkyBlueDefaultAndSavedAccents() {
+        XCTAssertEqual(CalicoColors.named(nil).name, "Sky Blue")
+        XCTAssertEqual(CalicoColors.named("Light Blue").name, "Sky Blue")
+        XCTAssertEqual(CalicoColors.named("Unknown").name, "Sky Blue")
+        XCTAssertEqual(CalicoColors.named("Green").name, "Green")
+        XCTAssertEqual(Set(CalicoColors.options.map(\.name)).count, 8)
+        for option in CalicoColors.options {
+            XCTAssertEqual(CalicoColors.named(option.name).name, option.name)
+        }
+    }
+
     let zero = Date(timeIntervalSinceReferenceDate:600000000)
     func at(_ t:Double)->Date { zero.addingTimeInterval(t) }
     func testProgressAndEndTimeFollowPauseAndResume() {

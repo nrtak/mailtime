@@ -2,16 +2,16 @@ import SwiftUI
 
 struct Timers: View {
     @EnvironmentObject var store: Store
+    @State private var openTimer:UUID?
 
     var body: some View {
         let list = store.data.sessions.filter { !$0.stopwatch }
         VStack(spacing:10) {
             if list.isEmpty {
-                Text("Tap Add to create a timer.").font(.subheadline).foregroundStyle(dim)
-                    .frame(maxWidth:.infinity,alignment:.leading)
+                EmptyToolList(symbol:"timer",title:"No timers",hint:"Tap Add to set a duration and sound.")
             }
             ForEach(list) { timer in
-                TimerRow(timer:timer).id(timer.id)
+                TimerRow(timer:timer,openTimer:$openTimer).id(timer.id)
                     .movableCard(.timers,timer.id.uuidString)
             }
         }
@@ -78,12 +78,22 @@ struct ToneChoices:View {
 }
 
 private struct TimerRow:View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dashboardHeight) private var availableHeight
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     let timer:Session
+    @Binding var openTimer:UUID?
     private enum Field { case name, sound, duration }
-    @State private var field:Field?
+    @State private var draft:Field?
+    private var field:Field? {
+        get { openTimer == timer.id ? draft:nil }
+        nonmutating set {
+            draft = newValue
+            if newValue != nil { openTimer = timer.id }
+            else if openTimer == timer.id { openTimer = nil }
+        }
+    }
     @State private var name = ""
     @State private var steps:[Phase] = []
     @State private var deleting = false
@@ -111,18 +121,25 @@ private struct TimerRow:View {
         }
     }
     private var titleButton:some View {
-        Button { name = timer.name; field = .name } label: {
-            Text(timer.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-                .frame(maxWidth:.infinity,minHeight:28,alignment:.leading).contentShape(Rectangle())
+        Button {
+            if draft != .name { name = timer.name }
+            field = .name
+        } label: {
+            Text(timer.name).font(.headline).lineLimit(2).minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading).frame(minWidth:44,minHeight:44,alignment:.leading)
+                .contentShape(Rectangle())
         }.accessibilityHint("Edit timer name")
     }
     private var soundButton:some View {
         Button { field = field == .sound ? nil:.sound } label: {
-            Image(systemName:"slider.horizontal.3").font(.title3.weight(.medium))
-                .foregroundStyle(field == .sound ? colors.text:ink)
-                .frame(width:44,height:44).contentShape(Rectangle())
-                .background(colors.accent.opacity(field == .sound ? 0.14:0),in:Circle())
-        }.accessibilityLabel("Timer sound settings")
+            HStack(spacing:5) {
+                Text(sound).font(.footnote.weight(.medium)).lineLimit(1)
+                Image(systemName:field == .sound ? "chevron.up":"chevron.down")
+                    .font(.caption2.weight(.semibold)).accessibilityHidden(true)
+            }.foregroundStyle(field == .sound ? colors.text:dim)
+                .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+        }.fixedSize(horizontal:true,vertical:false)
+            .accessibilityLabel("Timer sound for "+timer.name)
             .accessibilityValue(sound + (field == .sound ? ", expanded":", collapsed"))
     }
     private var durationControls:some View {
@@ -165,20 +182,31 @@ private struct TimerRow:View {
         let overtime = done && timer.overtime
         let value = overtime ? floor(timer.elapsed(now)-timer.total) : (timer.started ? pos.left:timer.total)
         let title = done ? (timer.dismissOnFinish ? "Dismiss":"Restart"):timer.active ? "Pause":timer.started ? "Resume":"Start"
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment:.leading,spacing:8))
+            : AnyLayout(HStackLayout(spacing:8))
         return VStack(alignment:.leading,spacing:4) {
-            HStack(spacing:8) {
+            layout {
                 VStack(alignment:.leading,spacing:0) {
-                    if field != .name { titleButton }
+                    if field != .name {
+                        HStack(spacing:10) {
+                            titleButton
+                            Divider().frame(height:14)
+                            soundButton
+                        }
+                    }
                     let time = Text((overtime ? "+":"")+display(value)).digits(37,minimum:0.32)
                         .foregroundStyle(timer.active ? colors.text:ink)
                         .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     if timer.started || field == .name { time }
                     else {
-                        Button { steps = timer.steps; field = .duration } label: { time }
+                        Button {
+                            if draft != .duration { steps = timer.steps }
+                            field = .duration
+                        } label: { time }
                             .accessibilityHint("Edit duration")
                     }
                 }
-                if field != .name { soundButton }
                 if waiting || (timer.deadline != nil && !done) {
                     Button("Cancel") { store.reset(timer) }.frame(minHeight:44)
                 } else {
@@ -246,18 +274,18 @@ private struct TimerRow:View {
             }
             if field == .sound {
                 Divider()
-                Text("Timer sound").font(.subheadline.bold())
                 ToneChoices(selection:Binding(get:{sound},set:{ choice in
                     if let tone = Tone(rawValue:choice) {
                         store.change(timer) { $0.soundFile = nil; $0.tone = tone }
                     }
                     field = nil
-                }))
+                }),columns:typeSize >= .xxLarge ? 2:nil)
             }
         }.font(.subheadline.weight(.semibold)).buttonStyle(.plain).tint(colors.text)
-            .panel(vertical:availableHeight < 650 ? 7:12)
+            .padding(.bottom,field == .name || field == .duration ? 0:6)
+            .panel(vertical:field == .name || field == .duration ? 12:(availableHeight < 650 ? 3:6))
             .onDisappear { if field == .sound { field = nil } }
-            .onChange(of:timer.started) { _,started in if started && field == .duration { field = nil } }
+            .onChange(of:timer.started) { _,started in if started && draft == .duration { field = nil } }
             .contextMenu {
                 Button("Full screen") { store.expanded = DisplayTarget(session:timer.id) }
                 if !timer.started { Button("Delete timer",role:.destructive) { deleting = true } }

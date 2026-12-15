@@ -174,7 +174,7 @@ private struct SleepCard:View {
                     editing = true
                 } label: {
                     VStack(alignment:.leading,spacing:4) {
-                        Text("Sleep").font(.headline)
+                        Label("Sleep",systemImage:"moon.fill").font(.headline).foregroundStyle(colors.text)
                         Text(clockText(plan.wake.date,.current,store.data.use24)).digits(37)
                         if plan.wake.enabled && AlarmManager.shared.authorizationState == .authorized {
                             TimelineView(.periodic(from:.now,by:30)) { tick in
@@ -279,6 +279,8 @@ extension Store {
         alarmBusy = true
         defer { alarmBusy = false }
         let manager = AlarmManager.shared
+        let previous = sleep == nil ? data.alarms?.first(where:{ $0.id == item.id }):data.sleepPlan?.wake
+        var nextRing:Date?
         do {
             if !delete && item.enabled {
                 if !updatingSound { _ = try await manager.requestAuthorization() }
@@ -301,6 +303,7 @@ extension Store {
                     countdownDuration:delay > 0 ? .init(preAlert:nil,postAlert:Double(delay*60)):nil,
                     schedule:item.schedule,attributes:attributes,
                     sound:filename.map { .named($0) } ?? .default)
+                nextRing = item.next(Date())
                 _ = try await manager.schedule(id:item.id,configuration:config)
             } else if manager.authorizationState == .authorized {
                 if try manager.alarms.contains(where:{$0.id == item.id}) {
@@ -324,6 +327,14 @@ extension Store {
             }
             persist()
             alarmMessage = permissionWarning
+            if delete || !item.enabled {
+                if confirmation?.source == item.id { confirmation = nil }
+            } else if !updatingSound, let nextRing,
+                      previous?.enabled != true || previous?.hour != item.hour ||
+                      previous?.minute != item.minute || previous?.weekdays != item.weekdays {
+                confirmTime(RingConfirmation(source:item.id,page:.alarms,date:nextRing,
+                    title:sleep == nil ? "Alarm rings":"Wake-up alarm rings"))
+            }
             if !updatingSound { pulse() }
             return true
         } catch {
@@ -347,13 +358,19 @@ struct Alarms: View {
                     if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }.foregroundStyle(colors.text)
             }
-            if store.data.alarms?.isEmpty == false { Divider() }
+            if store.data.alarms?.isEmpty == false {
+                Text("My alarms").font(.subheadline.weight(.semibold)).foregroundStyle(dim)
+                    .padding(.top,4).accessibilityAddTraits(.isHeader)
+            } else {
+                EmptyToolList(symbol:"alarm",title:"No other alarms",hint:"Tap Add to set a one-time or repeating alarm.")
+            }
             ForEach(store.data.alarms ?? []) { alarm in
                 HStack {
                     Button { sheet = .alarm(alarm) } label: {
                         VStack(alignment:.leading,spacing:4) {
-                            Text(clockText(alarm.date,.current,store.data.use24)).digits(37)
                             Text(alarm.name).font(.headline).lineLimit(1)
+                            Text(clockText(alarm.date,.current,store.data.use24)).digits(37)
+                                .foregroundStyle(alarm.enabled ? ink:dim)
                             TimelineView(.periodic(from:.now,by:30)) { tick in
                                 if AlarmManager.shared.authorizationState == .authorized, let next = alarm.next(tick.date) {
                                     Text(alarm.summary+" · In "+Wake.countdown(to:next,from:tick.date))
@@ -447,7 +464,7 @@ struct AlarmEditor:View {
             }
             .disabled(store.alarmBusy)
             .interactiveDismissDisabled(store.alarmBusy)
-            .navigationTitle("Alarm").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(store.data.alarms?.contains(where:{$0.id == draft.id}) == true ? "Edit alarm":"New alarm").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(store.alarmBusy) }
                 ToolbarItem(placement:.confirmationAction) {

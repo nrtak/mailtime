@@ -7,11 +7,14 @@ struct Watches: View {
     @Binding var sheet: Sheet?
     @State private var label = ""
     @State private var editing: UUID?
+    @State private var allLaps = false
     var body:some View {
         VStack(spacing:10) {
         if let s = store.data.sessions.first(where:{ $0.stopwatch }) {
             let fastest = s.best
-            let reserved:CGFloat = (availableHeight < 600 ? 196:260) + (s.started ? 60:0) + (s.splits.isEmpty ? 0:125)
+                let limit = availableHeight < 680 ? 1:3
+                let lapSpace:CGFloat = s.splits.isEmpty ? 0:125 + CGFloat(limit-1)*44
+                let reserved:CGFloat = (availableHeight < 600 ? 196:260) + (s.started ? 60:0) + lapSpace
             let diameter = min(345,max(210,availableHeight-reserved))
             TimelineView(.animation(minimumInterval:1.0/30,paused:!s.active)) { tick in
                 let elapsed = s.elapsed(tick.date)
@@ -43,7 +46,7 @@ struct Watches: View {
             }
             if s.started { SaveButton(session:s,sheet:$sheet).id(s.id) }
             if s.splits.count > 1 || (s.started && store.data.saved?.contains(where:{ $0.action == "Stopwatch" }) == true) {
-                DisclosureGroup("Lap summary") {
+                DisclosureGroup(s.splits.count > 1 ? "Lap summary":"Compare with a saved run") {
                     if s.splits.count > 1 {
                         let times = s.splits.map(\.duration)
                         let average = times.reduce(0,+)/Double(times.count)
@@ -56,7 +59,7 @@ struct Watches: View {
             }
             if !s.splits.isEmpty {
                 HStack {
-                    Text("Laps").font(.title3.bold())
+                    Text("Laps (\(s.splits.count))").font(.headline).accessibilityAddTraits(.isHeader)
                     if let best = fastest {
                         Text("Best "+display(best,fractions:true)).font(.caption.bold()).monospacedDigit().foregroundStyle(colors.text)
                     }
@@ -68,22 +71,28 @@ struct Watches: View {
                 let best = s.best
                 let slow = s.splits.map(\.duration).max()
                 HStack { Text("LAP"); Spacer(); Text("LAP TIME"); Text("TOTAL").frame(width:108,alignment:.trailing) }.font(.caption.bold()).foregroundStyle(dim)
-                LazyVStack(spacing:14) {
-                    ForEach(Array(s.splits.enumerated().reversed()),id:\.element.id) { i,split in
+                let visible = s.splits.suffix(allLaps ? s.splits.count:limit)
+                LazyVStack(spacing:0) {
+                    ForEach(Array(visible.reversed().enumerated()),id:\.element.id) { i,split in
                         Button {
                             label = split.label; editing = split.id
                         } label: {
                             HStack {
-                                Text(split.label.isEmpty ? String(format:"%02d",i+1):split.label).lineLimit(1)
+                                Text(split.label.isEmpty ? String(format:"%02d",s.splits.count-i):split.label).lineLimit(1)
                                 Spacer()
                                 Text(display(split.duration,fractions:true)).digits(18)
                                     .foregroundStyle(split.duration == best ? colors.text:split.duration == slow ? dim:ink)
                                 Text(display(split.stamp,fractions:true)).digits(17).foregroundStyle(dim).frame(width:108,alignment:.trailing)
                             }.frame(minHeight:44).contentShape(Rectangle())
-                        }
+                        }.accessibilityHint("Rename lap")
                         Divider()
                     }
+                    if s.splits.count > limit {
+                        Button(allLaps ? "Show fewer laps":"See all laps") { allLaps.toggle() }
+                            .foregroundStyle(colors.text).font(.subheadline.weight(.semibold)).frame(minHeight:44)
+                    }
                 }
+                .onDisappear { allLaps = false }
             }
         }
     }
@@ -124,7 +133,7 @@ struct GhostPanel:View {
                         store.change(session) { $0.ghost = r.id }
                     }
                 }
-            } label: { Label(match?.name ?? "Ghost stopwatch",systemImage:"figure.run").lineLimit(1) }
+            } label: { Label(match?.name ?? "Choose saved session",systemImage:"figure.run").lineLimit(1) }
             Spacer()
 
         }.foregroundStyle(colors.text)

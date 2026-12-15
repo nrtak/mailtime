@@ -57,7 +57,7 @@ struct SaveButton:View {
             Button {
                 sheet = .save(session.snapshot(at:Date()))
             } label: {
-                Text("With notes").frame(minWidth:100,minHeight:44).contentShape(Rectangle())
+                Text("Save with notes").frame(minWidth:118,minHeight:44).contentShape(Rectangle())
             }.accessibilityLabel("Save with notes")
         }.task(id:saved) {
             guard saved else { return }
@@ -95,7 +95,7 @@ struct SaveEditor:View {
                     .font(.footnote).foregroundStyle(dim)
                 if failed { Text("Couldn’t write the record. Check available storage.").foregroundStyle(.red) }
             }
-            .navigationTitle("Save session").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Save with notes").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
@@ -294,11 +294,14 @@ extension Record {
 
 struct SyncSettings:View {
     @EnvironmentObject var store:Store
+    @Environment(\.calicoColors) private var colors
     @State private var choose = false
     var body:some View {
         Section {
+            Toggle("Save recent history",isOn:$store.data.remember).tint(colors.switchTint)
+                .onChange(of:store.data.remember) { _,_ in store.persist() }
             if store.data.syncFolder == nil {
-                Button("Choose sync folder") { choose = true }
+                Button("Choose iCloud Drive folder") { choose = true }
             } else {
                 Button("Sync now") { store.syncSaved() }.disabled(store.syncing)
                 Button("Disconnect folder") {
@@ -309,8 +312,8 @@ struct SyncSettings:View {
                 }.disabled(store.syncing)
             }
             if !store.syncStatus.isEmpty { Text(store.syncStatus).font(.footnote) }
-        } header:{ Text("iCloud Drive · Saved sessions") } footer:{
-            Text("Optional. Choose the same private iCloud Drive folder on each device. Saved records, notes and deletions sync on launch, on return and after edits. Disconnecting keeps existing copies. Anyone with folder access can read these files.")
+        } header:{ Text("History and sync") } footer:{
+            Text("History stays here (up to 300 entries). Use the same private folder to sync saved sessions, notes and deletions. Anyone with access can read them.")
         }.fileImporter(isPresented:$choose,allowedContentTypes:[.folder]) { result in
             do {
                 let url = try result.get()
@@ -526,15 +529,17 @@ struct RecentSessions:View {
                 if expanded {
                     ForEach(Array(recent.prefix(showAll ? recent.count:3))) { row in
                         Divider()
-                        entry(row)
                         if editing == row.id {
-                            HStack {
+                            VStack(alignment:.leading,spacing:2) {
                                 TextField("Session name",text:$name).textFieldStyle(.roundedBorder)
                                     .onSubmit { rename(row.id) }
-                                Button("Cancel") { editing = nil }.frame(minHeight:44)
-                                Button("Save") { rename(row.id) }.disabled(trimmed.isEmpty).frame(minHeight:44)
-                            }.tint(colors.text)
-                        }
+                                HStack(spacing:18) {
+                                    Spacer()
+                                    Button("Cancel") { editing = nil }.frame(minHeight:44)
+                                    Button("Save") { rename(row.id) }.disabled(trimmed.isEmpty).frame(minHeight:44)
+                                }.font(.subheadline.bold()).foregroundStyle(colors.text)
+                            }.padding(.top,8).tint(colors.text)
+                        } else { entry(row) }
                     }
                     if recent.count > 3 {
                         Button(showAll ? "Show less":"See all") {

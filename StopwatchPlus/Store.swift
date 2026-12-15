@@ -118,6 +118,32 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+struct RingConfirmation:Identifiable {
+    let id = UUID()
+    let source:UUID
+    let page:Page
+    let date:Date
+    let title:String
+
+    func message(at now:Date, use24:Bool, calendar:Calendar = .current) -> String {
+        let day:String
+        if calendar.isDate(date,inSameDayAs:now) {
+            day = "today"
+        } else if let tomorrow = calendar.date(byAdding:.day,value:1,to:now),
+                  calendar.isDate(date,inSameDayAs:tomorrow) {
+            day = "tomorrow"
+        } else {
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.setLocalizedDateFormatFromTemplate("EEE MMM d")
+            day = formatter.string(from:date)
+        }
+        let time = clockText(date,calendar.timeZone,use24,seconds:page == .timers)
+        return "\(title) \(day) at \(time)"
+    }
+}
+
 @MainActor final class Store: ObservableObject {
     static let shared = Store()
     var liveTask: Task<Void,Never>?
@@ -129,6 +155,26 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     @Published var expanded:DisplayTarget?
     @Published var data = Ledger()
     @Published var alarmBusy = false
+    @Published var confirmation:RingConfirmation?
+    func confirmTime(_ notice:RingConfirmation) {
+        let interval = min(4,notice.date.timeIntervalSinceNow)
+        guard interval > 0 else { return }
+        confirmation = notice
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for:.seconds(interval))
+            if self?.confirmation?.id == notice.id { self?.confirmation = nil }
+        }
+    }
+    private func confirmTimer(_ timer:Session,previous:Session?) {
+        guard !timer.stopwatch else { return }
+        let now = Date()
+        guard let end = timer.finishTime(at:now), !timer.waiting(now) else {
+            if confirmation?.source == timer.id { confirmation = nil }
+            return
+        }
+        guard previous?.finishTime(at:now) != end else { return }
+        confirmTime(RingConfirmation(source:timer.id,page:.timers,date:end,title:"Timer ends"))
+    }
     @Published var alarmMessage: String?
     @Published var alertMessage: String?
     @Published var storageError = false
@@ -176,6 +222,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
     func save(_ s: Session) {
+        let previous = data.sessions.first(where:{$0.id == s.id})
         if let i = data.sessions.firstIndex(where:{$0.id == s.id}) { data.sessions[i] = s }
         else { data.sessions.append(s) }
         let page:Page = s.stopwatch ? .watch:.timers
@@ -184,6 +231,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         persist()
         syncActivities()
         if !s.stopwatch { refresh(ask:s.active && !s.done(Date())) }
+        confirmTimer(s,previous:previous)
     }
     func change(_ s: Session, _ edit:(inout Session)->Void) {
         guard var fresh = data.sessions.first(where:{$0.id == s.id}) else { return }
@@ -208,6 +256,10 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         persist()
         syncActivities()
         if !s.stopwatch { refresh(ask:restart) }
+        if confirmation?.source == s.id { confirmation = nil }
+        if restart, let restarted = data.sessions.first(where:{$0.id == s.id}) {
+            confirmTimer(restarted,previous:s)
+        }
     }
     func restore(_ page:Page) {
         guard let (s,id) = undoState.removeValue(forKey:page) else { return }

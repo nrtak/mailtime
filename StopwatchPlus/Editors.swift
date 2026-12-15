@@ -107,6 +107,8 @@ struct CounterEditor:View {
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
     @State var draft:Tally
+    @State private var confirmingDelete = false
+    private var exists:Bool { store.data.counters.contains { $0.id == draft.id } }
     var body:some View {
         NavigationStack {
             Form {
@@ -119,7 +121,19 @@ struct CounterEditor:View {
                     }))
                         .keyboardType(.numberPad).multilineTextAlignment(.trailing)
                 }
-            }.navigationTitle("Counter")
+                if exists {
+                    Button("Delete counter",role:.destructive) { confirmingDelete = true }
+                        .confirmationDialog("Delete this counter?",isPresented:$confirmingDelete) {
+                            Button("Delete counter",role:.destructive) {
+                                guard let index = store.data.counters.firstIndex(where:{ $0.id == draft.id }) else { return }
+                                let original = store.data.counters.remove(at:index)
+                                store.rememberDeletion("Counter deleted",.counter(original,index))
+                                store.persist()
+                                dismiss()
+                            }
+                        }
+                }
+            }.navigationTitle(exists ? "Edit counter":"New counter").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
@@ -176,6 +190,30 @@ struct Preferences: View {
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store
     @Environment(\.dismiss) var dismiss
+    private func openSettings() {
+        if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+    private var widgetSound:some View {
+        let selected = store.data.quickTone ?? .chime
+        return Menu {
+            Picker("Widget timer sound",selection:Binding(get:{store.data.quickTone ?? .chime},set:{
+                store.data.quickTone = $0
+                store.persist()
+            })) {
+                ForEach(Tone.allCases,id:\.self) { tone in Text(tone.rawValue).tag(tone) }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing:8) {
+                Text("Widget timer sound").foregroundStyle(ink).multilineTextAlignment(.leading)
+                Spacer(minLength:0)
+                ToneArtwork(name:selected.rawValue,size:24).fixedSize()
+                Text(selected.rawValue).foregroundStyle(colors.text).layoutPriority(1)
+                Image(systemName:"chevron.up.chevron.down").font(.caption.weight(.semibold))
+                    .foregroundStyle(colors.text).accessibilityHidden(true)
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel("Widget timer sound").accessibilityValue(selected.rawValue)
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -186,40 +224,39 @@ struct Preferences: View {
                     Picker("Full-screen style",selection:Binding(get:{store.data.face ?? "Digital"},set:{store.data.face = $0; store.persist()})) {
                         ForEach(["Digital","Analog","Circular","Minimal"],id:\.self) { Text($0) }
                     }
-                }
-                Section("Preferences") {
-                if store.liveSupported {
-                Toggle("Live Activities",isOn:Binding(get:{store.data.showLive ?? true},set:{ enabled in
-                    store.data.showLive = enabled
-                    store.persist()
-                    store.syncActivities()
-                })).tint(colors.switchTint)
-                if store.data.showLive != false && !ActivityAuthorizationInfo().areActivitiesEnabled {
-                    Button("Allow Live Activities in iPhone Settings") {
-                        if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    widgetSound
+                    if store.liveSupported {
+                        Toggle(isOn:Binding(get:{store.data.showLive ?? true},set:{ enabled in
+                            store.data.showLive = enabled
+                            store.persist()
+                            store.syncActivities()
+                        })) {
+                            VStack(alignment:.leading,spacing:3) {
+                                Text("Live Activities")
+                                Text("Lock Screen and Dynamic Island").font(.caption).foregroundStyle(dim)
+                            }
+                        }.tint(colors.switchTint)
+                        if store.data.showLive != false && !ActivityAuthorizationInfo().areActivitiesEnabled {
+                            Button("Allow Live Activities in iOS Settings",action:openSettings)
+                        }
                     }
-                } else if store.data.showLive != false {
-                    Text("Active timers and stopwatches appear on the Lock Screen and Dynamic Island.").font(.footnote).foregroundStyle(dim)
                 }
-                } else {
-                    Label("Live Activities need the full app build.",systemImage:"info.circle").font(.footnote)
-                }
-                Picker("Widget timer sound",selection:Binding(get:{store.data.quickTone ?? .chime},set:{store.data.quickTone = $0; store.persist()})) {
-                    ForEach(Tone.allCases,id:\.self) { tone in Label { Text(tone.rawValue) } icon: { ToneArtwork(name:tone.rawValue) }.tag(tone) }
-                }
-                Toggle("Confirm before disabling repeating alarms",isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})).tint(colors.switchTint)
-                Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(colors.switchTint)
-                    .onChange(of:store.data.stayAwake) { _,_ in store.persist() }
-                Toggle("Haptics",isOn:$store.data.haptics).tint(colors.switchTint)
-                    .onChange(of:store.data.haptics) { _,_ in store.persist() }
-                Toggle("Save recent history",isOn:$store.data.remember).tint(colors.switchTint)
-                    .onChange(of:store.data.remember) { _,_ in store.persist() }
-                Button("Open iOS Settings") {
-                    if let url = URL(string:UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }
+                Section("General") {
+                    Toggle(isOn:Binding(get:{store.data.confirmOff == true},set:{store.data.confirmOff = $0; store.persist()})) {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("Confirm alarm changes")
+                            Text("When turning off repeating alarms").font(.caption).foregroundStyle(dim)
+                        }
+                    }.tint(colors.switchTint).accessibilityLabel("Ask before turning off repeating alarms")
+                    Toggle("Keep screen awake",isOn:$store.data.stayAwake).tint(colors.switchTint)
+                        .onChange(of:store.data.stayAwake) { _,_ in store.persist() }
+                    Toggle("Haptics",isOn:$store.data.haptics).tint(colors.switchTint)
+                        .onChange(of:store.data.haptics) { _,_ in store.persist() }
+                    if !store.liveSupported || store.data.showLive == false || ActivityAuthorizationInfo().areActivitiesEnabled {
+                        Button("Open iOS Settings",action:openSettings)
+                    }
                 }
                 SyncSettings()
-                Text("Recent history keeps up to 300 automatic entries on this device. Turning it off keeps existing entries and lets you save stopwatch sessions manually.").font(.footnote)
             }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }

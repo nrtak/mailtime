@@ -3,7 +3,8 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-private let calicoTurquoise = Color(red:8/255,green:191/255,blue:188/255)
+private let calicoSky = Color(red:130/255,green:209/255,blue:1)
+private let calicoButtonInk = Color(red:18/255,green:41/255,blue:58/255)
 private let calicoCharcoal = Color(red:48/255,green:46/255,blue:43/255)
 
 private struct CalicoControl: ButtonStyle {
@@ -15,15 +16,15 @@ private struct CalicoControl: ButtonStyle {
     func makeBody(configuration:Configuration) -> some View {
         let systemTint = accessory || mode != .fullColor
         let shape = RoundedRectangle(cornerRadius:compact ? 12:16,style:.continuous)
-        let fill = primary ? Color(red:0,green:107/255,blue:105/255) : Color(white:0.28)
+        let fill = primary ? calicoSky : Color(white:0.28)
         configuration.label
             .font(compact ? .subheadline.bold():.headline)
             .lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(systemTint ? Color.primary:Color.white)
+            .foregroundStyle(systemTint ? Color.primary:(primary ? calicoButtonInk:Color.white))
             .frame(minHeight:compact ? 36:44)
             .background(systemTint ? Color.primary.opacity(0.14):fill,in:shape)
             .overlay(shape.strokeBorder(systemTint ? Color.primary.opacity(0.35) :
-                (primary ? calicoTurquoise:Color.white.opacity(0.28)),lineWidth:1))
+                (primary ? calicoSky:Color.white.opacity(0.28)),lineWidth:1))
             .contentShape(shape)
             .opacity(configuration.isPressed ? 0.85:1)
     }
@@ -73,7 +74,7 @@ struct StopwatchLive:Widget {
         ActivityConfiguration(for:RunAttributes.self) { context in
             VStack(alignment:.leading,spacing:9) {
                 HStack {
-                    Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
+                    Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoSky)
                     Text(context.state.name).font(.headline).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength:4)
                     Text(context.isStale ? "Finished":context.state.running ? context.state.detail:"Paused")
@@ -97,12 +98,12 @@ struct StopwatchLive:Widget {
                     else { LiveButtons(id:context.attributes.sessionID,state:context.state) }
                 }
             } compactLeading: {
-                Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
+                Image(systemName:context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoSky)
             } compactTrailing: {
                 LiveTime(state:context.state,stale:context.isStale).font(.subheadline.bold()).frame(width:64,alignment:.trailing)
             } minimal: {
-                Image(systemName:context.isStale ? "checkmark.circle":context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoTurquoise)
-            }.keylineTint(calicoTurquoise)
+                Image(systemName:context.isStale ? "checkmark.circle":context.state.stopwatch ? "stopwatch":"timer").foregroundStyle(calicoSky)
+            }.keylineTint(calicoSky)
         }
     }
 }

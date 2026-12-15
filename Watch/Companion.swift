@@ -38,7 +38,10 @@ import SwiftUI
                             }
                         }
                     }
-                    Button { link.send("quick",minutes:0) } label: { Label("Start stopwatch",systemImage:"play.fill").labelStyle(.titleAndIcon) }.tint(Color(red:8/255,green:191/255,blue:188/255))
+                    Button { link.send("quick",minutes:0) } label: {
+                        Label("Start stopwatch",systemImage:"play.fill").labelStyle(.titleAndIcon)
+                            .foregroundStyle(Color(red:18/255,green:41/255,blue:58/255))
+                    }.buttonStyle(.borderedProminent).tint(Color(red:130/255,green:209/255,blue:1))
                     HStack {
                         ForEach([1,3,5],id:\.self) { n in Button("\(n)m") { link.send("quick",minutes:n) } }
                     }.buttonStyle(.bordered)

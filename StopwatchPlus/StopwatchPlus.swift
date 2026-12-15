@@ -3,8 +3,6 @@ import UIKit
 import AlarmKit
 
 struct Look {
-    static let turquoise = 0x08BFBC
-    static let tealText = 0x006B69
     static func adaptive(_ light:Int,_ dark:Int) -> Color {
         Color(uiColor:UIColor { traits in
             let n = traits.userInterfaceStyle == .dark ? dark : light
@@ -52,12 +50,23 @@ struct CalicoColors {
     let text:Color
     let button:Color
     var accent:Color { Look.adaptive(light,dark) }
-    var switchTint:Color { name == "Black/White" ? Look.adaptive(light,0x777B7D):accent }
+    private var isSky:Bool { name == Self.skyBlue.name }
+    var switchTint:Color {
+        if isSky { return Look.adaptive(0x2486BB,0x2784B6) }
+        return name == "Black/White" ? Look.adaptive(light,0x777B7D):accent
+    }
+    var sliderTint:Color { isSky ? Look.adaptive(0x1179AD,0x7ACEFF):text }
+    func highlight(_ opacity:Double) -> Color {
+        isSky ? Look.adaptive(0xDCEFFC,0x183549):accent.opacity(opacity)
+    }
     var label:Color {
+        if isSky { return Look.rgb(0x12293A) }
         if name == "Yellow" { return Look.rgb(0x211B0B) }
         if name == "Black/White" { return Look.adaptive(0xFFFFFF,0x191B1B) }
         return .white
     }
+    static let skyBlue = CalicoColors(name:"Sky Blue",light:0x43B3ED,dark:0x7ACEFF,
+        text:Look.adaptive(0x075E8C,0x90D8FF),button:Look.adaptive(0x92D8FF,0x82D1FF))
     static let options:[CalicoColors] = [
         CalicoColors(name:"Black/White",light:0x232525,dark:0xF7F7F5,text:Look.adaptive(0x222423,0xFFFFFF),button:Look.adaptive(0x232525,0xF7F7F5)),
         CalicoColors(name:"Green",light:0x08BFBC,dark:0x4BD7CE,text:Look.adaptive(0x006B69,0x78E9DF),button:Look.adaptive(0x006461,0x006F6B)),
@@ -66,15 +75,16 @@ struct CalicoColors {
         CalicoColors(name:"Orange",light:0xF27B21,dark:0xFFA45E,text:Look.adaptive(0xA03D00,0xFFB87F),button:Look.adaptive(0xA23F04,0xAD4708)),
         CalicoColors(name:"Blue",light:0x245FD5,dark:0x739DFF,text:Look.adaptive(0x194FBD,0x9BBEFF),button:Look.adaptive(0x194FB5,0x285BBF)),
         CalicoColors(name:"Pink",light:0xE54F95,dark:0xFF8FC4,text:Look.adaptive(0xAC205F,0xFFA7D1),button:Look.adaptive(0xA91C5A,0xAE286A)),
-        CalicoColors(name:"Light Blue",light:0x3CB7EC,dark:0x75D7FF,text:Look.adaptive(0x006691,0x8EDBFF),button:Look.adaptive(0x00628D,0x066F97)),
+        skyBlue,
     ]
     static func named(_ name:String?) -> CalicoColors {
-        options.first { $0.name == name } ?? options[1]
+        guard let name, name != "Light Blue" else { return skyBlue }
+        return options.first { $0.name == name } ?? skyBlue
     }
 }
 
 private struct CalicoColorKey:EnvironmentKey {
-    static let defaultValue = CalicoColors.named("Green")
+    static let defaultValue = CalicoColors.skyBlue
 }
 extension EnvironmentValues {
     var calicoColors:CalicoColors {
@@ -287,6 +297,7 @@ struct Dashboard: View {
                     }
                     HStack {
                         Text(tab.rawValue).font(.system(size:short ? 29:36,weight:.bold)).tracking(-1.5).minimumScaleFactor(0.65).lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
                         Spacer()
                         if tab == .timers || tab == .alarms || tab == .count {
                             Button {
@@ -294,12 +305,11 @@ struct Dashboard: View {
                                 else if tab == .count { sheet = .counter(Tally("")) }
                                 else { sheet = .session(Session("",[Phase("Timer",300)])) }
                             } label: {
-                                Label("Add",systemImage:"plus").labelStyle(.titleAndIcon)
-                                    .font(.subheadline.bold()).frame(minHeight:44)
+                                AddToolLabel(title:"Add")
                             }.accessibilityLabel(tab == .alarms ? "Add alarm":tab == .count ? "Add counter":"Add timer")
                                 .foregroundStyle(colors.text)
                         } else if tab == .clock {
-                            Button("Add city") { sheet = .city }.font(.subheadline.bold()).foregroundStyle(colors.text).frame(minHeight:44)
+                            Button { sheet = .city } label: { AddToolLabel(title:"Add city") }
                         }
                         if short { settingsButton }
                     }
@@ -331,6 +341,22 @@ struct Dashboard: View {
                     .frame(maxWidth:.infinity).id("top")
             }
             .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge:.bottom,spacing:0) {
+            if let notice = store.confirmation, notice.page == tab, page == tab {
+                TimelineView(.periodic(from:.now,by:1)) { tick in
+                    if tick.date < notice.date {
+                        Label(notice.message(at:tick.date,use24:store.data.use24),
+                              systemImage:tab == .timers ? "timer":"alarm")
+                            .font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(colors.text).multilineTextAlignment(.center)
+                            .padding(.horizontal,14).padding(.vertical,10)
+                            .background(colors.highlight(0.14),in:RoundedRectangle(cornerRadius:14))
+                            .padding(.horizontal,12).padding(.bottom,6)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
             .safeAreaInset(edge:.bottom,spacing:0) {
                 let active = store.data.sessions.filter { $0.active && !$0.recorded && ($0.stopwatch ? tab != .watch : tab != .timers || (folder != "All" && $0.folder != folder)) }
                 if !active.isEmpty {
@@ -428,6 +454,34 @@ struct Dial:View {
                 dot(point(hand,r),5,colors.accent)
             }
         }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
+    }
+}
+
+private struct AddToolLabel:View {
+    @Environment(\.calicoColors) private var colors
+    let title:String
+    var body:some View {
+        HStack(spacing:5) {
+            Image(systemName:"plus").accessibilityHidden(true)
+            Text(title).lineLimit(1)
+        }.font(.subheadline.bold()).foregroundStyle(colors.text)
+            .padding(.horizontal,13).frame(minHeight:36)
+        .background(colors.highlight(0.13),in:RoundedRectangle(cornerRadius:13,style:.continuous))
+            .frame(minHeight:44).contentShape(Rectangle())
+    }
+}
+
+struct EmptyToolList:View {
+    @Environment(\.calicoColors) private var colors
+    let symbol:String
+    let title:String
+    let hint:String
+    var body:some View {
+        VStack(spacing:7) {
+            Image(systemName:symbol).font(.title).foregroundStyle(colors.text).accessibilityHidden(true)
+            Text(title).font(.headline)
+            Text(hint).font(.subheadline).foregroundStyle(dim).multilineTextAlignment(.center)
+        }.frame(maxWidth:.infinity).panel()
     }
 }
 

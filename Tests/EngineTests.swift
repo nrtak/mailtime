@@ -490,3 +490,64 @@ extension EngineTests {
         XCTAssertEqual(clockText(midnight,zone,true),"00:00")
     }
 }
+
+extension EngineTests {
+    func testAppPrivacyResources() throws {
+        let app = Bundle.main
+        XCTAssertNil(app.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription"))
+        let usage = try XCTUnwrap(app.object(forInfoDictionaryKey: "NSAlarmKitUsageDescription") as? String)
+        XCTAssertFalse(usage.isEmpty)
+        let url = try XCTUnwrap(app.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), options: [], format: nil)
+        let info = try XCTUnwrap(plist as? [String: Any])
+        XCTAssertEqual(info["NSPrivacyTracking"] as? Bool, false)
+        let entries = try XCTUnwrap(info["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        let defaults = try XCTUnwrap(entries.first {
+            ($0["NSPrivacyAccessedAPIType"] as? String) == "NSPrivacyAccessedAPICategoryUserDefaults"
+        })
+        let reasons = try XCTUnwrap(defaults["NSPrivacyAccessedAPITypeReasons"] as? [String])
+        XCTAssertTrue(reasons.contains("CA92.1"))
+    }
+
+    func testSundayWakeKeepsLocalHourAcrossDaylightSavingChanges() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        var wake = Wake()
+        wake.weekdays = [6]
+        wake.hour = 7
+        wake.minute = 15
+        for (month, day, hours) in [(3, 7, 23), (10, 31, 25)] {
+            let start = try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: month, day: day, hour: 7, minute: 15)))
+            let next = try XCTUnwrap(wake.next(start, calendar: local))
+            XCTAssertEqual(next.timeIntervalSince(start), Double(hours * 3600))
+            XCTAssertEqual(local.component(.hour, from: next), 7)
+            XCTAssertEqual(local.component(.minute, from: next), 15)
+        }
+    }
+
+    func testTimerSurvivesOvernightReloadWithOneFinishCue() throws {
+        var timer = Session("Overnight", [Phase("Rest", 8 * 3600)])
+        timer.toggle(zero)
+        let restored = try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(timer))
+        let before = at(8 * 3600 - 1)
+        let end = at(8 * 3600)
+        XCTAssertEqual(restored.id, timer.id)
+        XCTAssertEqual(restored.finishTime(at: before), end)
+        XCTAssertEqual(restored.cues(before).map { $0.1 }, [end])
+        XCTAssertTrue(restored.done(end))
+        XCTAssertTrue(restored.cues(end).isEmpty)
+    }
+
+    func testReloadKeepsSavedCopySeparateFromHistory() throws {
+        var ledger = Ledger()
+        let record = Record(name: "Morning", date: zero, duration: 60, action: "Stopwatch", splits: [])
+        ledger.history = [record]
+        ledger.keep(record)
+        let restored = try JSONDecoder().decode(Ledger.self, from: JSONEncoder().encode(ledger))
+        let saved = try XCTUnwrap(restored.saved?.first)
+        XCTAssertEqual(saved.name, record.name)
+        XCTAssertEqual(saved.id, ledger.saved?.first?.id)
+        XCTAssertNotEqual(saved.id, record.id)
+        XCTAssertEqual(restored.history.map { $0.id }, [record.id])
+    }
+}

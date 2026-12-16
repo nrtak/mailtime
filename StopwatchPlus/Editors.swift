@@ -257,12 +257,124 @@ struct Preferences: View {
                     }
                 }
                 SyncSettings()
+                ClockAboutSection()
             }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).onDisappear { store.persist() }
             .toolbar { Button("Done") { dismiss() } }
         }
     }
 }
 
+
+private enum ClockAbout {
+    static let email = "irvineapps@mail.com"
+
+    static var version: String {
+        let bundle = Bundle.main
+        let release = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return [release, build.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+private struct ClockFeedbackButton: View {
+    @Environment(\.openURL) private var openURL
+    @State private var unavailable = false
+
+    var body: some View {
+        Button {
+            var message = URLComponents()
+            message.scheme = "mailto"
+            message.path = ClockAbout.email
+            message.queryItems = [URLQueryItem(name: "subject", value: "Calico Clock \(ClockAbout.version) feedback")]
+            guard let url = message.url else { unavailable = true; return }
+            openURL(url) { accepted in
+                if !accepted { unavailable = true }
+            }
+        } label: {
+            Label("Send Feedback", systemImage: "envelope")
+        }
+        .alert("Couldn’t open an email app", isPresented: $unavailable) {
+            Button("Copy Address") { UIPasteboard.general.string = ClockAbout.email }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Send your feedback to \(ClockAbout.email).")
+        }
+    }
+}
+
+private struct ClockAboutSection: View {
+    var body: some View {
+        Section("About") {
+            NavigationLink {
+                ClockHelp()
+            } label: {
+                Label("Help & Support", systemImage: "questionmark.circle")
+            }
+            NavigationLink {
+                ClockPrivacy()
+            } label: {
+                Label("Privacy Policy", systemImage: "hand.raised")
+            }
+            ClockFeedbackButton()
+            LabeledContent("Version", value: ClockAbout.version)
+        }
+    }
+}
+
+private struct ClockHelp: View {
+    var body: some View {
+        List {
+            Section("Alarms") {
+                Text("Open Alarms, choose a time and check the days before saving. For a one-time alarm, leave all days unselected. If an alarm won’t turn on, open iPhone Settings and allow alarms for Calico Clock.")
+            }
+            Section("Timer alerts") {
+                Text("Allow notifications and sounds for Calico Clock in iPhone Settings. Check the timer’s sound, your volume, Silent Mode and Focus. Spoken cues need the app to be open.")
+            }
+            Section("Live Activities") {
+                Text("Turn on Live Activities in Calico Clock Settings and allow them in iPhone Settings. The system limits how many activities appear at once.")
+            }
+            Section("Saved sessions") {
+                Text("Saving a session keeps a separate copy. Clearing history leaves saved sessions intact. To sync saved sessions, choose the same private folder on each device under History and sync.")
+            }
+            Section("Get in touch") {
+                Text("Include your iPhone model, iOS version, the steps you took and what happened. Remove personal details from screenshots. Please leave out passwords and sensitive information.")
+            }
+            Section {
+                ClockFeedbackButton()
+                Text(verbatim: ClockAbout.email).textSelection(.enabled)
+                LabeledContent("Version", value: ClockAbout.version)
+            }
+        }
+        .navigationTitle("Help & Support")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ClockPrivacy: View {
+    var body: some View {
+        List {
+            Text("Calico Clock · Irvine Dynamics").font(.headline)
+            Section("Your information") {
+                Text("Calico Clock works without an account. Irvine Dynamics does not receive your clock settings, cities, alarms, timers, counters, session history or notes. The app has no ads or analytics SDKs and does not track you or request your location.")
+            }
+            Section("On your iPhone") {
+                Text("The app stores settings and records locally. Any custom sounds or clock images you’ve added may also be stored on your device. iOS manages alarm schedules and timer notifications. Names and times may appear on the Lock Screen, in Live Activities or on the Dynamic Island. You can manage these permissions in iPhone Settings.")
+            }
+            Section("Optional folder sync") {
+                Text("If you choose a folder in History and sync, Calico Clock saves session records, including notes and deletion markers, there. People with access to the folder can read those records. Your storage provider handles the files under its own privacy policy. Automatic history, active timers and alarms are not synced through this folder.")
+            }
+            Section("Sharing and deletion") {
+                Text("You choose whether to export or share records. Delete saved sessions separately from history. Deleting a synced session can remove it from other connected devices. Disconnecting a folder leaves its files in place. Deleting the app removes its local files. Copies may remain in backups, shared exports or your chosen folder.")
+            }
+            Section("Contact and feedback") {
+                Text("If you email us, we receive your email address and anything you send. We use this information to respond and troubleshoot. Our email provider processes the messages. We keep support correspondence for up to 12 months after our last contact unless the law requires longer. To ask a privacy question or request earlier deletion, contact us at \(ClockAbout.email).")
+            }
+        }
+        .textSelection(.enabled)
+        .navigationTitle("Privacy Policy")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
 
 enum AlertFiles {
     static func folder() throws -> URL {

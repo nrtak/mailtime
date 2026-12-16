@@ -3,7 +3,6 @@
 <plist version="1.0"><dict>
 <key>CFBundleDisplayName</key><string>Calico Clock</string>
 <key>CFBundleName</key><string>Calico Clock</string>
-<key>NSLocationWhenInUseUsageDescription</key><string>Calico Clock uses your location for sunrise, sunset and elevation. If you also enable Weather, approximate coordinates are sent to MET Norway.</string>
 <key>NSSupportsLiveActivities</key><true/>
 <key>NSAlarmKitUsageDescription</key><string>Calico Clock needs permission to ring the alarms you set, including while your iPhone is locked.</string>
 <key>ITSAppUsesNonExemptEncryption</key><false/>

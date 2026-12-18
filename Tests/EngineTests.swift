@@ -551,3 +551,46 @@ extension EngineTests {
         XCTAssertEqual(restored.history.map { $0.id }, [record.id])
     }
 }
+
+extension EngineTests {
+    func testComparisonUsesOneInstantAndKeepsClockLive() throws {
+        let reference = Date(timeIntervalSince1970: 0)
+        let time = ClockComparison(reference: reference, hours: 5.5)
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let honolulu = try XCTUnwrap(TimeZone(identifier: "Pacific/Honolulu"))
+        let india = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        XCTAssertEqual(time.reference, reference)
+        XCTAssertEqual(clockText(time.selected, tokyo, true), "14:30")
+        XCTAssertEqual(clockText(time.selected, honolulu, false), "7:30 PM")
+        XCTAssertEqual(clockText(time.selected, india, true), "11:00")
+    }
+
+    func testComparisonDateLabelsAcrossMidnightAndReset() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let midnight = Date(timeIntervalSince1970: 0)
+        let earlier = ClockComparison(reference: midnight, hours: -0.5)
+        XCTAssertEqual(earlier.localLabel(calendar: utc), "Yesterday")
+        let today = ClockComparison(reference: midnight, hours: 12)
+        XCTAssertEqual(today.localLabel(calendar: utc), "Today")
+        let evening = midnight.addingTimeInterval(23.5 * 3600)
+        let later = ClockComparison(reference: evening, hours: 0.5)
+        XCTAssertEqual(later.localLabel(calendar: utc), "Tomorrow")
+        let live = ClockComparison(reference: evening.addingTimeInterval(60), hours: 0)
+        XCTAssertEqual(live.selected, live.reference)
+        XCTAssertEqual(live.localLabel(calendar: utc), "Your time")
+    }
+
+    func testComparisonCityDayUsesLocalToday() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let reference = Date(timeIntervalSince1970: 0)
+        let west = try XCTUnwrap(TimeZone(secondsFromGMT: -10 * 3600))
+        let east = try XCTUnwrap(TimeZone(secondsFromGMT: 14 * 3600))
+        let early = ClockComparison(reference: reference, hours: 2)
+        let late = ClockComparison(reference: reference, hours: 12)
+        XCTAssertTrue(cityDay(early.selected, west, relativeTo: reference, calendar: local).hasPrefix("Yesterday"))
+        XCTAssertTrue(cityDay(late.selected, east, relativeTo: reference, calendar: local).hasPrefix("Tomorrow"))
+        XCTAssertFalse(cityDay(late.selected, west, relativeTo: reference, calendar: local).hasPrefix("Yesterday"))
+    }
+}

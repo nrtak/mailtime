@@ -311,15 +311,15 @@ func clockText(_ date:Date, _ zone:TimeZone, _ use24:Bool, seconds:Bool = false)
         + (seconds ? String(format:":%02d",s):"") + (use24 ? "":h >= 12 ? " PM":" AM")
 }
 
-func cityDay(_ date:Date, _ zone:TimeZone, relativeTo reference:Date? = nil) -> String {
+func cityDay(_ date:Date, _ zone:TimeZone, relativeTo reference:Date? = nil, calendar:Calendar = .current) -> String {
     let formatter = DateFormatter()
     formatter.timeZone = zone
-    var cityCalendar = Calendar.current
+    var cityCalendar = calendar
     cityCalendar.timeZone = zone
-    let local = Calendar.current.dateComponents([.year,.month,.day],from:reference ?? date)
+    let local = calendar.dateComponents([.year,.month,.day],from:reference ?? date)
     let remote = cityCalendar.dateComponents([.year,.month,.day],from:date)
-    if let a = Calendar.current.date(from:local), let b = Calendar.current.date(from:remote) {
-        let difference = Calendar.current.dateComponents([.day],from:a,to:b).day
+    if let a = calendar.date(from:local), let b = calendar.date(from:remote) {
+        let difference = calendar.dateComponents([.day],from:a,to:b).day
         if difference == 1 || difference == -1 {
             formatter.dateFormat = "MMM d"
             return (difference == 1 ? "Tomorrow":"Yesterday")+" · "+formatter.string(from:date)
@@ -778,109 +778,177 @@ struct ClockStage:View {
 
 
 
+struct ClockComparison {
+    let reference: Date
+    let selected: Date
+
+    init(reference: Date, hours: Double) {
+        self.reference = reference
+        selected = reference.addingTimeInterval(hours * 3600)
+    }
+
+    func localLabel(calendar: Calendar = .current) -> String {
+        if selected == reference { return "Your time" }
+        if calendar.isDate(selected, inSameDayAs: reference) { return "Today" }
+        return selected < reference ? "Yesterday" : "Tomorrow"
+    }
+}
+
+// The scroll view and the fixed controls use one instant, even at midnight.
+struct ClockComparisonLayout<Content: View>: View {
+    @EnvironmentObject private var store: Store
+    @State private var hours = 0.0
+    let content: (ClockComparison, CGFloat) -> Content
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            let comparison = ClockComparison(reference: tick.date, hours: hours)
+            VStack(spacing: 0) {
+                GeometryReader { area in
+                    content(comparison, area.size.height)
+                }
+                if !store.data.cities.isEmpty {
+                    ComparisonBar(time: comparison, hours: $hours, use24: store.data.use24)
+                        .frame(maxWidth: 610)
+                        .padding(.horizontal, 19)
+                        .padding(.bottom, 6)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .onChange(of: store.data.cities.isEmpty) { _, empty in
+            if empty { hours = 0 }
+        }
+    }
+}
+
+private struct ComparisonBar: View {
+    @Environment(\.calicoColors) private var colors
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let time: ClockComparison
+    @Binding var hours: Double
+    let use24: Bool
+
+    private var readout: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(time.localLabel()).font(.caption).foregroundStyle(hours == 0 ? dim : colors.text)
+            Text(clockText(time.selected, .current, use24))
+                .font(.subheadline.bold()).monospacedDigit()
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
+    }
+
+    private var slider: some View {
+        Slider(value: $hours, in: -12...12, step: 0.5)
+            .tint(colors.sliderTint)
+            .frame(minHeight: 44)
+            .accessibilityLabel("Your comparison time")
+            .accessibilityValue(time.localLabel() + ", " + clockText(time.selected, .current, use24))
+    }
+
+    private var reset: some View {
+        Button { hours = 0 } label: {
+            Text("Now").font(.subheadline.bold()).foregroundStyle(hours == 0 ? dim : colors.text)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .disabled(hours == 0)
+        .accessibilityLabel(hours == 0 ? "Showing current times" : "Return to current times")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Compare time zones").font(.subheadline.weight(.semibold))
+            if typeSize >= .xxLarge {
+                HStack {
+                    readout
+                    Spacer()
+                    reset
+                }
+                slider
+            } else {
+                HStack(spacing: 10) {
+                    readout.frame(width: 87, alignment: .leading)
+                    slider
+                    reset
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 9).padding(.bottom, 5)
+        .background(colors.highlight(0.10).opacity(0.72), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
 struct Clocks: View {
     @Environment(\.dashboardHeight) private var availableHeight
     @Environment(\.calicoColors) private var colors
-    @EnvironmentObject var store:Store
-    @State var offset = 0.0
+    @EnvironmentObject var store: Store
+    let comparison: ClockComparison
+    let scrollHeight: CGFloat
 
-    private func comparisonBar(_ now:Date, reference:Date) -> some View {
-        VStack(alignment:.leading,spacing:0) {
-            Text("Compare time zones").font(.subheadline.weight(.semibold))
-            HStack(spacing:10) {
-                VStack(alignment:.leading,spacing:2) {
-                    let sameDay = Calendar.current.isDate(now,inSameDayAs:reference)
-                    let heading = sameDay ? (offset == 0 ? "Your time":"Today") : (now < reference ? "Yesterday":"Tomorrow")
-                    Text(heading).font(.caption).foregroundStyle(offset == 0 ? dim:colors.text)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    Text(clockText(now,.current,store.data.use24))
-                        .font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                }.frame(width:87,alignment:.leading)
-                Slider(value:$offset,in:-12...12,step:0.5)
-                    .tint(colors.sliderTint).accessibilityLabel("Your comparison time")
-                    .accessibilityValue(clockText(now,.current,store.data.use24))
-                Group {
-                    if offset == 0 {
-                        Text("Now").foregroundStyle(dim).accessibilityLabel("Showing current times")
-                    } else {
-                        Button("Now") { offset = 0 }.foregroundStyle(colors.text)
-                            .frame(minWidth:44,minHeight:44).contentShape(Rectangle())
-                            .accessibilityLabel("Return to current times")
-                    }
-                }.font(.subheadline.bold()).frame(minWidth:44,minHeight:44)
-            }.padding(.bottom,5)
-        }.frame(maxWidth:.infinity,alignment:.leading)
-            .padding(.horizontal,16).padding(.top,9)
-            .background(colors.highlight(0.10).opacity(0.72),in:RoundedRectangle(cornerRadius:20,style:.continuous))
-    }
-
-    var body:some View {
-        TimelineView(.periodic(from:.now,by:1)) { tick in
-            let now = tick.date.addingTimeInterval(offset*3600)
-            let cityCount = min(store.data.cities.count,3)
-            let budget:CGFloat = availableHeight < 600 ? 186:252
-            // Reserve the same space when switching faces so the city rows stay in place.
-            let minimumFaceHeight:CGFloat = availableHeight < 520 ? 142:154
-            let faceHeight = cityCount == 0 ? 326 : max(minimumFaceHeight,min(326,availableHeight-budget-CGFloat(cityCount)*56))
-            VStack(spacing:16) {
-                ClockFaceView(date:tick.date)
-                    .frame(maxWidth:326)
-                    .frame(height:faceHeight,alignment:.center)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(DragGesture(minimumDistance:24).onEnded { gesture in
-                        let delta = gesture.translation
-                        if abs(delta.width) > max(36,abs(delta.height)*1.35) { store.stepFace(delta.width < 0 ? 1:-1) }
-                    })
-                    .contextMenu {
-                        Button("Full screen") { store.expanded = DisplayTarget(session:nil) }
-                        Button("Bedside mode") { store.expanded = DisplayTarget(session:nil,bedside:true) }
-                    }
-                if !store.data.cities.isEmpty {
-                    VStack(spacing:6) {
-                        comparisonBar(now,reference:tick.date)
-                        VStack(alignment:.leading,spacing:0) {
-                            ForEach(store.data.cities,id:\.self) { id in
-                                if let zone = TimeZone(identifier:id) {
-                                    let components = Calendar.current.dateComponents(in:zone,from:now)
-                                    if id != store.data.cities.first { Divider().padding(.horizontal,16) }
-                                    HStack(spacing:6) {
-                                        VStack(alignment:.leading,spacing:2) {
-                                            Text(cityName(id)).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-                                            Text(cityDay(now,zone,relativeTo:tick.date)).font(.caption).foregroundStyle(dim)
-                                        }
-                                        Spacer(minLength:0)
-                                        let daytime = (6..<18).contains(components.hour ?? 0)
-                                        Image(systemName:daytime ? "sun.max.fill":"moon.fill")
-                                            .font(.subheadline).foregroundStyle(colors.text).frame(width:20)
-                                            .accessibilityHidden(true)
-                                        // Reserve two hour digits so the icons stay aligned across noon and midnight.
-                                        ZStack(alignment:.trailing) {
-                                            Text(store.data.use24 ? "00:00":"00:00 AM").hidden().accessibilityHidden(true)
-                                            Text(clockText(now,zone,store.data.use24))
-                                        }.digits(21).layoutPriority(1)
-                                    }.padding(.horizontal,16).padding(.vertical,availableHeight < 520 ? 5:8).contentShape(Rectangle()).contextMenu {
-                                        Button("Remove",role:.destructive) {
-                                            guard let index = store.data.cities.firstIndex(of:id) else { return }
-                                            store.rememberDeletion("City removed",.city(id,index))
-                                            store.data.cities.remove(at:index)
-                                            if store.data.cities.isEmpty { offset = 0 }
-                                            store.persist()
-                                        }
-                                    }.movableCard(.clock,id)
-                                }
-                            }
-                        }.padding(.bottom,2)
-                            .clipShape(RoundedRectangle(cornerRadius:24))
-                            .background(paper,in:RoundedRectangle(cornerRadius:24))
-                            .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(ruleColor))
-                    }
-                } else {
-                    EmptyToolList(symbol:"globe",title:"Compare time zones",hint:"Tap Add city to see the time somewhere else.")
+    var body: some View {
+        let now = comparison.selected
+        let cityCount = min(store.data.cities.count, 3)
+        // The measured viewport already excludes the fixed comparison bar.
+        let headerAndSpacing: CGFloat = availableHeight < 600 ? 92 : 148
+        let minimumFaceHeight: CGFloat = availableHeight < 520 ? 142 : 154
+        let rowHeight: CGFloat = availableHeight < 520 ? 50 : 56
+        let faceHeight = cityCount == 0 ? 326 : max(minimumFaceHeight, scrollHeight - headerAndSpacing - CGFloat(cityCount) * rowHeight)
+        VStack(spacing:16) {
+            ClockFaceView(date:comparison.reference)
+                .frame(maxWidth:326,maxHeight:326)
+                .frame(height:faceHeight,alignment:.center)
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance:24).onEnded { gesture in
+                    let delta = gesture.translation
+                    if abs(delta.width) > max(36,abs(delta.height)*1.35) { store.stepFace(delta.width < 0 ? 1:-1) }
+                })
+                .contextMenu {
+                    Button("Full screen") { store.expanded = DisplayTarget(session:nil) }
+                    Button("Bedside mode") { store.expanded = DisplayTarget(session:nil,bedside:true) }
                 }
+            if !store.data.cities.isEmpty {
+                VStack(alignment:.leading,spacing:0) {
+                    ForEach(store.data.cities,id:\.self) { id in
+                        if let zone = TimeZone(identifier:id) {
+                            let components = Calendar.current.dateComponents(in:zone,from:now)
+                            if id != store.data.cities.first { Divider().padding(.horizontal,16) }
+                            HStack(spacing:6) {
+                                VStack(alignment:.leading,spacing:2) {
+                                    Text(cityName(id)).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                                    Text(cityDay(now,zone,relativeTo:comparison.reference)).font(.caption).foregroundStyle(dim)
+                                }
+                                Spacer(minLength:0)
+                                let daytime = (6..<18).contains(components.hour ?? 0)
+                                Image(systemName:daytime ? "sun.max.fill":"moon.fill")
+                                    .font(.subheadline).foregroundStyle(colors.text).frame(width:20)
+                                    .accessibilityHidden(true)
+                                // Reserve two hour digits so the icons stay aligned across noon and midnight.
+                                ZStack(alignment:.trailing) {
+                                    Text(store.data.use24 ? "00:00":"00:00 AM").hidden().accessibilityHidden(true)
+                                    Text(clockText(now,zone,store.data.use24))
+                                }.digits(21).layoutPriority(1)
+                            }.padding(.horizontal,16).padding(.vertical,availableHeight < 520 ? 5:8).contentShape(Rectangle()).contextMenu {
+                                Button("Remove",role:.destructive) {
+                                    guard let index = store.data.cities.firstIndex(of:id) else { return }
+                                    store.rememberDeletion("City removed",.city(id,index))
+                                    store.data.cities.remove(at:index)
+                                    store.persist()
+                                }
+                            }.movableCard(.clock,id)
+                        }
+                    }
+                }.padding(.bottom,2)
+                    .clipShape(RoundedRectangle(cornerRadius:24))
+                    .background(paper,in:RoundedRectangle(cornerRadius:24))
+                    .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(ruleColor))
+            } else {
+                EmptyToolList(symbol:"globe",title:"Compare time zones",hint:"Tap Add city to see the time somewhere else.")
             }
         }
     }
 }
+
 struct CityPicker:View {
     @Environment(\.calicoColors) private var colors
     @EnvironmentObject var store:Store

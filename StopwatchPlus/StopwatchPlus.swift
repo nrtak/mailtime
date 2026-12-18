@@ -274,8 +274,16 @@ struct Dashboard: View {
         ZStack {
             paper.ignoresSafeArea()
             GeometryReader { viewport in
-                dashboardContent(tab, height:viewport.size.height)
-                    .environment(\.dashboardHeight,viewport.size.height)
+                Group {
+                    if tab == .clock {
+                        ClockComparisonLayout { time, scrollHeight in
+                            dashboardContent(tab, height: viewport.size.height, clock: time, scrollHeight: scrollHeight)
+                        }
+                    } else {
+                        dashboardContent(tab, height: viewport.size.height)
+                    }
+                }
+                .environment(\.dashboardHeight, viewport.size.height)
             }
         }.foregroundStyle(ink).buttonStyle(.plain)
     }
@@ -283,7 +291,7 @@ struct Dashboard: View {
         Button { sheet = .settings } label: { RoundIcon(symbol:"gearshape") }
             .accessibilityLabel("Settings")
     }
-    private func dashboardContent(_ tab:Page, height:CGFloat) -> some View {
+    private func dashboardContent(_ tab:Page, height:CGFloat, clock:ClockComparison? = nil, scrollHeight:CGFloat = 0) -> some View {
         let short = height < 600
         return ScrollViewReader { proxy in
             ScrollView {
@@ -329,7 +337,8 @@ struct Dashboard: View {
                     case .watch: Watches(sheet:$sheet)
                     case .timers: Timers()
                     case .alarms: Alarms(sheet:$sheet)
-                    case .clock: Clocks()
+                    case .clock:
+                        if let clock { Clocks(comparison: clock, scrollHeight: scrollHeight) }
                     case .count: Counters(sheet:$sheet)
                     }
                     if tab == .watch || tab == .timers || tab == .count {

@@ -792,23 +792,70 @@ struct ClockComparison {
         if calendar.isDate(selected, inSameDayAs: reference) { return "Today" }
         return selected < reference ? "Yesterday" : "Tomorrow"
     }
+
+    func comparisonCue(calendar: Calendar = .current) -> String {
+        guard selected != reference else { return "Slide to adjust" }
+        guard calendar.isDate(selected, inSameDayAs: reference) else {
+            return localLabel(calendar: calendar)
+        }
+        let minutes = Int((abs(selected.timeIntervalSince(reference)) / 60).rounded())
+        let amount = minutes < 60 ? "\(minutes)m" :
+            "\(minutes / 60)" + (minutes % 60 == 0 ? "h" : "\u{00BD}h")
+        return amount + (selected > reference ? " ahead" : " behind")
+    }
+
+}
+
+// Comparison is temporary and never saved with the user's list of cities.
+struct ClockComparisonSession {
+    private(set) var hours = 0.0
+    private(set) var deadline: ContinuousClock.Instant?
+    private var sliding = false
+    private var scrolling = false
+
+    mutating func select(_ value: Double, at now: ContinuousClock.Instant = ContinuousClock().now) {
+        hours = value
+        renew(at: now)
+    }
+
+    mutating func setSliding(_ active: Bool, at now: ContinuousClock.Instant = ContinuousClock().now) {
+        sliding = active
+        renew(at: now)
+    }
+
+    mutating func setScrolling(_ active: Bool, at now: ContinuousClock.Instant = ContinuousClock().now) {
+        scrolling = active
+        renew(at: now)
+    }
+
+    private mutating func renew(at now: ContinuousClock.Instant) {
+        deadline = hours == 0 || sliding || scrolling ? nil : now.advanced(by: .seconds(120))
+    }
+
+    mutating func expireIfNeeded(at now: ContinuousClock.Instant = ContinuousClock().now) {
+        if let deadline, now >= deadline { reset() }
+    }
+
+    mutating func reset() { self = Self() }
 }
 
 // The scroll view and the fixed controls use one instant, even at midnight.
 struct ClockComparisonLayout<Content: View>: View {
     @EnvironmentObject private var store: Store
-    @State private var hours = 0.0
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var session = ClockComparisonSession()
     let content: (ClockComparison, CGFloat) -> Content
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tick in
-            let comparison = ClockComparison(reference: tick.date, hours: hours)
+            let comparison = ClockComparison(reference: tick.date, hours: session.hours)
             VStack(spacing: 0) {
                 GeometryReader { area in
                     content(comparison, area.size.height)
+                        .onScrollPhaseChange { _, phase in session.setScrolling(phase != .idle) }
                 }
                 if !store.data.cities.isEmpty {
-                    ComparisonBar(time: comparison, hours: $hours, use24: store.data.use24)
+                    ComparisonBar(time: comparison, session: $session, use24: store.data.use24)
                         .frame(maxWidth: 610)
                         .padding(.horizontal, 19)
                         .padding(.bottom, 6)
@@ -817,7 +864,18 @@ struct ClockComparisonLayout<Content: View>: View {
             }
         }
         .onChange(of: store.data.cities.isEmpty) { _, empty in
-            if empty { hours = 0 }
+            if empty { session.reset() }
+        }
+        .onDisappear { session.reset() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { session.reset() }
+            if phase == .active { session.expireIfNeeded() }
+        }
+        .task(id: session.deadline) {
+            guard let deadline = session.deadline else { return }
+            do { try await ContinuousClock().sleep(until: deadline) }
+            catch { return }
+            session.expireIfNeeded()
         }
     }
 }
@@ -826,55 +884,101 @@ private struct ComparisonBar: View {
     @Environment(\.calicoColors) private var colors
     @Environment(\.dynamicTypeSize) private var typeSize
     let time: ClockComparison
-    @Binding var hours: Double
+    @Binding var session: ClockComparisonSession
     let use24: Bool
+    private var hours: Double { session.hours }
+
+    @ScaledMetric(relativeTo: .title2) private var comparisonSize: CGFloat = 26
+    private var heading: some View {
+        Text("Compare time zones")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(colors.text)
+            .accessibilityAddTraits(.isHeader)
+    }
 
     private var readout: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(time.localLabel()).font(.caption).foregroundStyle(hours == 0 ? dim : colors.text)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(clockText(time.selected, .current, use24))
-                .font(.subheadline.bold()).monospacedDigit()
+                .font(.system(size: comparisonSize, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .layoutPriority(1)
+            Text(time.comparisonCue())
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(colors.text)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .minimumScaleFactor(0.82)
         }
-        .lineLimit(1).minimumScaleFactor(0.8)
+        .accessibilityElement(children: .combine)
     }
 
     private var slider: some View {
-        Slider(value: $hours, in: -12...12, step: 0.5)
+        Slider(value: Binding(get: { session.hours }, set: { session.select($0) }),
+               in: -12...12, step: 0.5, onEditingChanged: { session.setSliding($0) })
             .tint(colors.sliderTint)
             .frame(minHeight: 44)
-            .accessibilityLabel("Your comparison time")
-            .accessibilityValue(time.localLabel() + ", " + clockText(time.selected, .current, use24))
+            .accessibilityLabel("Compare time zones")
+            .accessibilityValue(clockText(time.selected, .current, use24) + ", " +
+                (hours == 0 ? "current time" : time.comparisonCue()))
+            .accessibilityHint("Adjust in half-hour steps to compare all cities.")
     }
 
     private var reset: some View {
-        Button { hours = 0 } label: {
-            Text("Now").font(.subheadline.bold()).foregroundStyle(hours == 0 ? dim : colors.text)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        Button { session.reset() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.uturn.backward").accessibilityHidden(true)
+                Text("Back to now")
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(colors.text)
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(colors.text.opacity(0.20)))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows the current time in every city")
+        // Reserve the same space when crossing zero so the slider never moves.
+        .opacity(hours == 0 ? 0 : 1)
         .disabled(hours == 0)
-        .accessibilityLabel(hours == 0 ? "Showing current times" : "Return to current times")
+        .accessibilityHidden(hours == 0)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Compare time zones").font(.subheadline.weight(.semibold))
-            if typeSize >= .xxLarge {
-                HStack {
-                    readout
-                    Spacer()
-                    reset
+            ViewThatFits(in: .horizontal) {
+                if typeSize <= .large {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            heading
+                            readout
+                        }
+                        .frame(width: 198, alignment: .leading)
+                        Spacer(minLength: 0)
+                        reset.fixedSize(horizontal: true, vertical: false)
+                    }
                 }
-                slider
-            } else {
-                HStack(spacing: 10) {
-                    readout.frame(width: 87, alignment: .leading)
-                    slider
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        heading.fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        reset.fixedSize(horizontal: true, vertical: false)
+                    }
+                    readout
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    readout
                     reset
                 }
             }
+            slider
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.top, 9).padding(.bottom, 5)
+        .padding(.horizontal, 16).padding(.top, 9)
         .background(colors.highlight(0.10).opacity(0.72), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
@@ -927,6 +1031,7 @@ struct Clocks: View {
                                 ZStack(alignment:.trailing) {
                                     Text(store.data.use24 ? "00:00":"00:00 AM").hidden().accessibilityHidden(true)
                                     Text(clockText(now,zone,store.data.use24))
+                                        .foregroundStyle(comparison.selected == comparison.reference ? ink : colors.text)
                                 }.digits(21).layoutPriority(1)
                             }.padding(.horizontal,16).padding(.vertical,availableHeight < 520 ? 5:8).contentShape(Rectangle()).contextMenu {
                                 Button("Remove",role:.destructive) {

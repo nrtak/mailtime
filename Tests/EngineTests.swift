@@ -594,3 +594,60 @@ extension EngineTests {
         XCTAssertFalse(cityDay(late.selected, west, relativeTo: reference, calendar: local).hasPrefix("Yesterday"))
     }
 }
+
+extension EngineTests {
+    func testComparisonPromptAndDirection() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let noon = Date(timeIntervalSince1970: 43200)
+        for (hours, expected) in [(0.0, "Slide to adjust"), (4, "4h ahead"), (-1, "1h behind"),
+                                  (0.5, "30m ahead"), (-2.5, "2\u{00BD}h behind"),
+                                  (12, "Tomorrow")] {
+            let comparison = ClockComparison(reference: noon, hours: hours)
+            XCTAssertEqual(comparison.comparisonCue(calendar: utc), expected)
+        }
+        let midnight = Date(timeIntervalSince1970: 0)
+        XCTAssertEqual(ClockComparison(reference: midnight, hours: -0.5).comparisonCue(calendar: utc), "Yesterday")
+    }
+
+    func testBackToNowRestoresComparisonPrompt() {
+        var session = ClockComparisonSession()
+        session.select(4)
+        session.reset()
+        XCTAssertEqual(session.hours, 0)
+        XCTAssertNil(session.deadline)
+        XCTAssertEqual(ClockComparison(reference: Date(), hours: session.hours).comparisonCue(), "Slide to adjust")
+    }
+
+    func testComparisonExpiresOnlyAfterTwoIdleMinutes() {
+        var session = ClockComparisonSession()
+        let start = ContinuousClock().now
+        session.select(4, at: start)
+        session.expireIfNeeded(at: start.advanced(by: .seconds(119)))
+        XCTAssertEqual(session.hours, 4)
+        session.select(-2, at: start.advanced(by: .seconds(119)))
+        session.expireIfNeeded(at: start.advanced(by: .seconds(120)))
+        XCTAssertEqual(session.hours, -2)
+        session.expireIfNeeded(at: start.advanced(by: .seconds(239)))
+        XCTAssertEqual(session.hours, 0)
+        XCTAssertNil(session.deadline)
+    }
+
+    func testComparisonWaitsForSliderAndScrollingToFinish() {
+        var session = ClockComparisonSession()
+        let start = ContinuousClock().now
+        session.setSliding(true, at: start)
+        session.select(3.5, at: start)
+        session.expireIfNeeded(at: start.advanced(by: .seconds(160)))
+        XCTAssertEqual(session.hours, 3.5)
+        session.setSliding(false, at: start.advanced(by: .seconds(161)))
+        session.setScrolling(true, at: start.advanced(by: .seconds(200)))
+        session.expireIfNeeded(at: start.advanced(by: .seconds(400)))
+        XCTAssertEqual(session.hours, 3.5)
+        session.setScrolling(false, at: start.advanced(by: .seconds(410)))
+        session.expireIfNeeded(at: start.advanced(by: .seconds(529)))
+        XCTAssertEqual(session.hours, 3.5)
+        session.expireIfNeeded(at: start.advanced(by: .seconds(530)))
+        XCTAssertEqual(session.hours, 0)
+    }
+}

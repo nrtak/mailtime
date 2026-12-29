@@ -1,4 +1,4 @@
-"""Verify a TestFlight upload and update only the matching app's editable name."""
+"""Check processing for the uploaded TestFlight build on the existing app."""
 import base64
 import json
 import os
@@ -10,7 +10,6 @@ import urllib.parse
 import urllib.request
 
 BUNDLE = "com.zenmail.emailclient"
-NAME = "Calico Clock"
 
 
 def encode(value):
@@ -57,52 +56,18 @@ def api(key, path, query=None, patch=None, post=None):
         raise RuntimeError(f"App Store Connect {error.code}: {code}") from None
 
 
-def rename(key, app):
-    infos = api(key, "apps/" + app["id"] + "/appInfos")
-    if len(infos) > 1:
-        infos = [x for x in infos if x["attributes"].get("appStoreState")
-                 in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED")]
-    if len(infos) != 1:
-        raise RuntimeError("No unambiguous editable app info. Check the primary locale in App Store Connect.")
-    rows = api(key, "appInfos/" + infos[0]["id"] + "/appInfoLocalizations", {"limit": 100})
-    primary = app["attributes"]["primaryLocale"]
-    chosen = [r for r in rows if r["attributes"]["locale"] == primary]
-    if len(chosen) != 1 or chosen[0]["attributes"]["name"] not in ("Kira Mail", "Stopwatch Plus", NAME):
-        raise RuntimeError("Unrecognized existing localized name. No change made.")
-    for row in rows:
-        if row["attributes"]["name"] not in ("Kira Mail", "Stopwatch Plus"):
-            continue
-        route = "appInfoLocalizations/" + row["id"]
-        api(key, route, patch={"data": {"type": "appInfoLocalizations", "id": row["id"],
-                                        "attributes": {"name": NAME}}})
-        if api(key, route)["attributes"]["name"] != NAME:
-            raise RuntimeError("Could not verify the localized app name.")
-    print("App Store Connect name verified: Calico Clock", flush=True)
-
-
 def main(key, build):
     apps = api(key, "apps", {"filter[bundleId]": BUNDLE})
     if len(apps) != 1 or apps[0]["attributes"]["bundleId"] != BUNDLE:
         raise RuntimeError("Cannot verify the existing app record.")
     app = apps[0]
-    if build == "--name-only":
-        rename(key, app)
-        return
-    problem = None
-    try:
-        rename(key, app)
-    except Exception as err:
-        problem = str(err)
-        print("::warning::App name update needs attention. " + problem, flush=True)
     for attempt in range(41):
         rows = api(key, "builds", {"filter[app]": app["id"], "filter[version]": build,
-                                  "filter[preReleaseVersion.version]": "0.2.1"})
+                                  "filter[preReleaseVersion.version]": "0.3.0"})
         state = rows[0]["attributes"]["processingState"] if len(rows) == 1 else "PENDING"
         if attempt % 4 == 0 or state not in ("PENDING", "PROCESSING"):
-            print("Calico Clock 0.2.1 build", build, "processing state:", state, flush=True)
+            print("Tallyfox 0.3.0 build", build, "processing state:", state, flush=True)
         if state == "VALID":
-            if problem:
-                sys.exit("Upload processed, but the name was not verified. " + problem)
             return
         if state in ("FAILED", "INVALID"):
             sys.exit("Apple reported a processing error.")

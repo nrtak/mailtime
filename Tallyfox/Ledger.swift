@@ -128,7 +128,8 @@ enum Cash {
         return parts
     }
     static func expression(_ s: String, scale: Int) -> Int? {
-        let positive = s.replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: " ", with: "")
+        // Cash.parse trims around each operand. Never join separate amounts.
+        let positive = s.replacingOccurrences(of: "−", with: "-")
         var total = 0, sign = 1, digits = ""
         for c in positive + "+" {
             if c == "+" || c == "-" {
@@ -377,6 +378,12 @@ struct Ledger: Codable {
     func pendingPayments(_ id:String) -> [Entry] {
         recent.filter { $0.kind == .payment && $0.pending && !$0.disputed && $0.touches(id) && $0.touches(myself) }
     }
+    func availablePayment(_ person:String, net:Int) -> Int {
+        let payer = net < 0 ? myself : person
+        let held = pendingPayments(person).filter { $0.paid[payer] != nil && $0.total <= abs(net) }
+            .reduce(0) { $0 + $1.total }
+        return max(0,abs(net) - held)
+    }
 
     // A single group can be inferred only when it accounts for the whole balance.
     func paymentGroup(_ id:String) -> String? {
@@ -403,9 +410,7 @@ struct Ledger: Codable {
             throw Problem("Choose a group that includes this person.")
         }
         let payer = fromMe ? myself : person
-        let held = pendingPayments(person).filter { $0.paid[payer] != nil && $0.total <= abs(net) }
-            .reduce(0) { $0 + $1.total }
-        guard amount <= abs(net) - held else {
+        guard amount <= availablePayment(person,net:net) else {
             throw Problem("Part of this balance is awaiting confirmation. Review pending payments first.")
         }
         return Entry(title:"Payment",date:Date(),paid:[payer:amount],owed:[(fromMe ? person : myself):amount],
@@ -422,6 +427,13 @@ struct Ledger: Codable {
         entries.contains { $0.id != entry.id && !$0.removed && $0.kind == entry.kind &&
             Calendar.current.isDate($0.date,inSameDayAs:entry.date) && $0.total == entry.total &&
             $0.title.lowercased() == entry.title.lowercased() && $0.paid == entry.paid && $0.owed == entry.owed }
+    }
+    private func matchesSchedule(_ entry:Entry, due:Due) -> Bool {
+        guard let person = due.person, due.paid != nil, due.linkedPayment == entry.id,
+              entry.scheduled, entry.kind == .payment, entry.active else { return false }
+        let payer = due.incoming ? person : myself
+        let receiver = due.incoming ? myself : person
+        return entry.paid == [payer:due.value] && entry.owed == [receiver:due.value]
     }
     func validateRestore() throws {
         let invalid = Problem("This backup contains inconsistent records.")
@@ -443,11 +455,17 @@ struct Ledger: Codable {
             let members = Set(g.members)
             guard members.count == g.members.count, members.isSubset(of:peopleIDs) else { throw invalid }
         }
+        let scheduled = Dictionary(uniqueKeysWithValues:entries.filter { $0.scheduled && $0.active }.map { ($0.id,$0) })
+        var linked = Set<String>()
         for due in bills {
             guard bounded(due.value), due.value > 0, reasonable(due.date), (0...31).contains(due.anchor),
-                  (due.person.map { peopleIDs.contains($0) } ?? true),
-                  (due.linkedPayment.map { recordIDs.contains($0) } ?? true) else { throw invalid }
+                  (due.person.map { peopleIDs.contains($0) } ?? true) else { throw invalid }
+            if let id = due.linkedPayment {
+                guard linked.insert(id).inserted, let entry = scheduled[id],
+                      matchesSchedule(entry,due:due) else { throw invalid }
+            } else if due.paid != nil && due.person != nil { throw invalid }
         }
+        guard linked.count == scheduled.count else { throw invalid }
         for entry in entries + changes.map(\.before) {
             guard reasonable(entry.date), Set(entry.paid.keys).isSubset(of:valid), Set(entry.owed.keys).isSubset(of:valid),
                   entry.paid.values.allSatisfy(bounded), entry.owed.values.allSatisfy(bounded),
@@ -475,6 +493,24 @@ struct Ledger: Codable {
         record.removed = true
         store(record,action:"Undid payment")
     }
+    mutating func updateStatus(_ id:String, action:String, _ change:(inout Entry)->Void) throws {
+        guard var record = entries.first(where:{ $0.id == id }), !record.scheduled else {
+            throw Problem("Record unavailable.")
+        }
+        let excluded = record.removed || record.disputed
+        change(&record)
+        if record.kind == .payment && excluded && !record.removed && !record.disputed {
+            guard record.paid.count == 1, record.owed.count == 1,
+                  let payer = record.paid.keys.first, let receiver = record.owed.keys.first,
+                  payer != receiver, payer == myself || receiver == myself else {
+                throw Problem("Payment unavailable.")
+            }
+            // Recheck today's balance, including payments already awaiting confirmation.
+            _ = try payment(person:payer == myself ? receiver : payer,
+                            amount:record.total,fromMe:payer == myself)
+        }
+        store(record,action:action)
+    }
     mutating func confirmPayment(_ id:String) throws {
         guard var e = entries.first(where:{$0.id == id}), e.kind == .payment, e.pending,
               !e.removed, !e.disputed, e.paid.count == 1, e.owed.count == 1,
@@ -492,7 +528,11 @@ struct Ledger: Codable {
         let b = bills[i]
         if b.paid != nil {
             guard !bills.contains(where: { $0.parent == id && $0.paid != nil }) else { throw Problem("Undo the newer payment first.") }
-            if let linked = b.linkedPayment, var entry = entries.first(where:{$0.id==linked}) {
+            if b.person != nil || b.linkedPayment != nil {
+                guard let linked = b.linkedPayment, var entry = entries.first(where:{$0.id==linked}),
+                      matchesSchedule(entry,due:b) else {
+                    throw Problem("This bill no longer matches its payment. No records were changed.")
+                }
                 entry.removed = true
                 store(entry,action:"Undid scheduled payment")
             }

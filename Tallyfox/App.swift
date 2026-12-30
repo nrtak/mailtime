@@ -181,11 +181,12 @@ struct Root: View {
     }
 }
 struct TallyfoxMark: View {
+    @Environment(\.colorScheme) private var colorScheme
     var size: CGFloat = 36
     var body: some View {
-        Image("TallyfoxMark").renderingMode(.original).resizable()
-            .frame(width:size,height:size)
-            .clipShape(RoundedRectangle(cornerRadius:size * 0.25,style:.continuous))
+        Image("TallyfoxMark").renderingMode(.template).resizable()
+            .scaledToFit().frame(width:size)
+            .foregroundStyle(colorScheme == .dark ? TallyfoxOrange.fill : Color(red:0.91,green:0.30,blue:0.03))
             .accessibilityHidden(true)
     }
 }
@@ -294,6 +295,13 @@ struct Home: View {
     @EnvironmentObject var s: Store
     @Binding var tab:MainTab
     @State private var settings = false
+    private var brandTitle: some View {
+        HStack(spacing:7) {
+            TallyfoxMark()
+            Text(TallyfoxBrand.shortName).font(.system(.title3,design:.rounded,weight:.bold))
+                .lineLimit(1).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
+        }
+    }
     private var ordered:[Person] {
         let amounts = s.book.direct
         return s.book.people.filter { !$0.archived || amounts[$0.id,default:0] != 0 }
@@ -332,12 +340,11 @@ struct Home: View {
             }.padding(.horizontal).padding(.bottom)
         }.background(Color(uiColor:.systemGroupedBackground)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement:.topBarLeading) {
-                HStack(spacing:7) {
-                    TallyfoxMark()
-                    Text(TallyfoxBrand.shortName).font(.system(.title3,design:.rounded,weight:.bold))
-                        .lineLimit(1).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
-                }
+            if #available(iOS 26.0, *) {
+                ToolbarItem(placement:.topBarLeading) { brandTitle }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement:.topBarLeading) { brandTitle }
             }
             ToolbarItemGroup(placement:.topBarTrailing) {
                 Button { s.change { $0.hidden.toggle() } } label: {

@@ -81,6 +81,7 @@ struct PersonDetail: View {
         let net = s.book.balance(id)
         let name = s.book.name(id)
         let waiting = s.book.pendingPayments(id)
+        let available = s.book.availablePayment(id,net:net)
         List {
             Section {
                 LabeledContent(net > 0 ? "Owes you" : (net < 0 ? "You owe" : "Settled")) {
@@ -105,16 +106,19 @@ struct PersonDetail: View {
             if !waiting.isEmpty {
                 Section("Awaiting confirmation") { Records(entries:waiting) }
             }
-            if net != 0 && !s.data.hidden {
+            if available > 0 && !s.data.hidden {
                 Section {
                     HStack {
                         TextField("Amount",text:$amount)
                             .keyboardType(.decimalPad).focused($editing)
                             .accessibilityLabel("Payment amount in \(s.book.currency)")
-                        Button("Full amount") { amount = Cash.input(abs(net),scale:s.book.scale) }
-                            .buttonStyle(.borderless)
+                        if available <= Cash.limit {
+                            Button(available == abs(net) ? "Full amount" : "Use available") {
+                                amount = Cash.input(available,scale:s.book.scale)
+                            }.buttonStyle(.borderless)
+                        }
                     }
-                    if let n = Cash.parse(amount,scale:s.book.scale), n > 0, n <= abs(net) {
+                    if let n = Cash.parse(amount,scale:s.book.scale), n > 0, n <= available {
                         LabeledContent("Remaining",value:s.cash(abs(net)-n))
                     }
                     Button { record(net,allowDuplicate:false) } label: {
@@ -259,7 +263,8 @@ struct TransferEditor:View {
             group = s.book.paymentGroup(person) ?? ""
             let n = s.book.balance(person)
             fromMe = n < 0
-            amount = n == 0 ? "" : Cash.input(abs(n),scale:s.book.scale)
+            let available = s.book.availablePayment(person,net:n)
+            amount = available == 0 || available > Cash.limit ? "" : Cash.input(available,scale:s.book.scale)
         } else { amount = "" }
     }
     var body: some View {
@@ -394,6 +399,6 @@ struct EntryScreen:View {
         }
     }
     func modify(_ entry:Entry,_ label:String,_ action:(inout Entry)->Void) {
-        var e = entry; action(&e); s.update { $0.store(e,action:label) }
+        s.update { try $0.updateStatus(entry.id,action:label,action) }
     }
 }

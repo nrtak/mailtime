@@ -36,11 +36,9 @@ struct BillsScreen:View {
         let end = c.date(byAdding:.day,value:range,to:first) ?? first
         return s.book.upcoming.filter { $0.date >= first && $0.date < end }
     }
-    private var displayed: [Due] {
-        let bills = paid ? s.book.bills.filter { $0.paid != nil }.sorted { $0.date > $1.date } : s.book.upcoming
-        return calendar ? bills.filter { c.isDate($0.date,inSameDayAs:start) } : bills
-    }
     var body: some View {
+        let bills = paid ? s.book.bills.filter { $0.paid != nil }.sorted { $0.date > $1.date } : s.book.upcoming
+        let displayed = calendar ? bills.filter { c.isDate($0.date,inSameDayAs:start) } : bills
         List {
             Section {
                 Picker("Forecast",selection:$range) {
@@ -54,7 +52,7 @@ struct BillsScreen:View {
             } footer: { Text("Upcoming dates only. Expected repayments don’t count as received.") }
             Section {
                 Toggle("Calendar",isOn:$calendar)
-                if calendar { MonthGrid(selection:$start,dates:s.book.bills.filter { ($0.paid != nil) == paid }.map(\.date)) }
+                if calendar { MonthGrid(selection:$start,dates:bills.map(\.date)) }
                 Picker("Status",selection:$paid) { Text("Upcoming").tag(false); Text("Paid").tag(true) }.pickerStyle(.segmented)
             }
             Section(calendar ? start.formatted(date:.long,time:.omitted) : (paid ? "Paid" : "Schedule")) {
@@ -167,7 +165,9 @@ struct DueEditor: View {
             if let p = due.person, !editing {
                 let value = s.book.balance(p)
                 due.incoming = value > 0
-                due.value = abs(value)
+                let planned = s.book.upcoming.filter { $0.person == p && $0.incoming == due.incoming }
+                    .reduce(0) { $0 + $1.value }
+                due.value = max(0,abs(value)-planned)
             }
             if due.value > 0 { amount = Cash.input(due.value,scale:s.book.scale) }
         }.issue($problem)
@@ -235,7 +235,7 @@ struct Together:View {
                 }.buttonStyle(.borderless)
                 LabeledContent("Total bills split",value:s.cash(spent))
                 if household && l.budget > 0 {
-                    ProgressView(value:Double(min(spent,l.budget)),total:Double(l.budget))
+                    if !s.data.hidden { ProgressView(value:Double(min(spent,l.budget)),total:Double(l.budget)) }
                     LabeledContent(spent > l.budget ? "Over budget" : "Remaining",value:s.cash(l.budget-spent))
                 }
                 if !s.data.hidden && !categories.isEmpty {
@@ -250,7 +250,7 @@ struct Together:View {
             Section("Savings goal") {
                 if l.target > 0 {
                     LabeledContent(l.goal,value:s.cash(l.saved)+" / "+s.cash(l.target))
-                    ProgressView(value:Double(min(l.saved,l.target)),total:Double(l.target))
+                    if !s.data.hidden { ProgressView(value:Double(min(l.saved,l.target)),total:Double(l.target)) }
                 }
                 Button("Edit plan") { edit = true }
             }

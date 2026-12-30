@@ -2,6 +2,39 @@ import XCTest
 @testable import CalicoLedger
 
 final class LedgerTests:XCTestCase {
+    func testRestoringPaymentAfterReplacementDoesNotReverseDebt() throws {
+        var book = Ledger.dinnerExample()
+        let alex = book.people[0].id
+        let first = try book.payment(person:alex,amount:3000,fromMe:false)
+        book.store(first)
+        try book.undoPayment(first.id)
+        let second = try book.payment(person:alex,amount:3000,fromMe:false)
+        book.store(second)
+        XCTAssertThrowsError(try book.updateStatus(first.id,action:"Restored") { $0.removed = false })
+        XCTAssertEqual(book.balance(alex),0)
+        XCTAssertEqual(book.entries.first { $0.id == first.id }?.removed,true)
+        try book.undoPayment(second.id)
+        try book.updateStatus(first.id,action:"Restored") { $0.removed = false }
+        XCTAssertEqual(book.balance(alex),0)
+        try book.validateRestore()
+    }
+
+    func testResolvingDisputedPaymentRespectsPendingAmount() throws {
+        var book = Ledger.example()
+        let partner = book.people[1].id
+        let payment = try book.payment(person:partner,amount:4000,fromMe:true)
+        book.store(payment)
+        try book.updateStatus(payment.id,action:"Review") { $0.disputed = true }
+        let held = try book.payment(person:partner,amount:1000,fromMe:true,pending:true)
+        book.store(held)
+        XCTAssertEqual(book.availablePayment(partner,net:book.balance(partner)),3250)
+        XCTAssertThrowsError(try book.updateStatus(payment.id,action:"Resolve") { $0.disputed = false })
+        let rest = try book.payment(person:partner,amount:3250,fromMe:true)
+        book.store(rest)
+        try book.confirmPayment(held.id)
+        XCTAssertEqual(book.balance(partner),0)
+    }
+
     func testDinnerPaymentsUpdateHomeAndCanBeUndone() throws {
         var ledger = Ledger.dinnerExample()
         let alex = ledger.people[0].id
@@ -65,6 +98,8 @@ final class LedgerTests:XCTestCase {
         XCTAssertNil(Cash.parse("10.055"))
         XCTAssertNil(Cash.parse("1.50",scale:0))
         XCTAssertEqual(Cash.expression("4.90+2.30-1",scale:2),620)
+        XCTAssertEqual(Cash.expression(" 4.90 + 2.30 − 1 ",scale:2),620)
+        XCTAssertNil(Cash.expression("10 20",scale:2))
     }
     func testMixedPayers() throws {
         var d = SplitDraft(members:[myself,"a","b"],amount:"100",method:.percent)
@@ -134,6 +169,21 @@ final class LedgerTests:XCTestCase {
         XCTAssertEqual(decoded.direct,l.direct)
         XCTAssertEqual(decoded.suggested().map(\.value),l.suggested().map(\.value))
     }
+    func testScheduledUndoCannotRemoveAnUnrelatedExpense() throws {
+        var book = Ledger.example()
+        let due = try XCTUnwrap(book.bills.firstIndex { $0.person != nil })
+        let expense = try XCTUnwrap(book.entries.first { $0.kind == .expense })
+        let id = book.bills[due].id
+        try book.mark(id)
+        try book.validateRestore()
+        let balance = book.direct
+        book.bills[due].linkedPayment = expense.id
+        XCTAssertThrowsError(try book.validateRestore())
+        XCTAssertThrowsError(try book.mark(id))
+        XCTAssertEqual(book.direct,balance)
+        XCTAssertEqual(book.entries.first { $0.id == expense.id }?.active,true)
+    }
+
     func testBadBackups() {
         var l = Ledger.example()
         l.people.append(l.people[0])
